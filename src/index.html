@@ -9,6 +9,37 @@
 </head>
 <body>
 
+  <!-- The window is undecorated (tauri.conf.json), so this strip IS the title bar.
+       data-tauri-drag-region="deep" hands a press anywhere in it to the OS (move,
+       Aero Snap, double-click to maximize); Tauri's drag script already skips
+       <button>s, so the three window buttons need no opt-out. -->
+  <div id="titlebar" data-tauri-drag-region="deep">
+    <div class="titlebar-identity">
+      <svg class="titlebar-mark" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+        <path class="titlebar-mark-pen" d="M4.5 10.8l2.6-2.7 1.9 1.8 2.6-3" />
+      </svg>
+      <span class="titlebar-title">Screenshot Annotator</span>
+    </div>
+    <div class="titlebar-controls">
+      <button class="titlebar-button" id="titlebar-minimize" type="button" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" /></svg>
+      </button>
+      <button class="titlebar-button" id="titlebar-maximize" type="button" title="Maximize" aria-label="Maximize">
+        <svg class="titlebar-glyph-maximize" viewBox="0 0 12 12" aria-hidden="true">
+          <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.1" />
+        </svg>
+        <svg class="titlebar-glyph-restore" viewBox="0 0 12 12" aria-hidden="true">
+          <rect x="1.6" y="3.6" width="6.8" height="6.8" rx="1.1" />
+          <path d="M3.9 3.4V2.7a1.1 1.1 0 0 1 1.1-1.1h4.3a1.1 1.1 0 0 1 1.1 1.1V7a1.1 1.1 0 0 1-1.1 1.1h-.7" />
+        </svg>
+      </button>
+      <button class="titlebar-button danger" id="titlebar-close" type="button" title="Close" aria-label="Close">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" /></svg>
+      </button>
+    </div>
+  </div>
+
   <!-- Tab bar -->
   <div id="tab-bar">
     <!-- version tabs are inserted here, before the spacer -->
@@ -213,6 +244,19 @@
   </div>
 
   <div id="toast"></div>
+
+  <!-- An undecorated window has no OS resize border the cursor can reach (WebView2
+       covers the client edge), so the page supplies the edges. -->
+  <div class="resize-grips" id="resize-grips" aria-hidden="true">
+    <div class="resize-grip edge-n" data-resize-dir="North"></div>
+    <div class="resize-grip edge-s" data-resize-dir="South"></div>
+    <div class="resize-grip edge-w" data-resize-dir="West"></div>
+    <div class="resize-grip edge-e" data-resize-dir="East"></div>
+    <div class="resize-grip corner-nw" data-resize-dir="NorthWest"></div>
+    <div class="resize-grip corner-ne" data-resize-dir="NorthEast"></div>
+    <div class="resize-grip corner-sw" data-resize-dir="SouthWest"></div>
+    <div class="resize-grip corner-se" data-resize-dir="SouthEast"></div>
+  </div>
 
   <script src="api.js"></script>
   <script src="app.js"></script>

@@ -520,6 +520,68 @@ describe('line thickness', () => {
   });
 });
 
+describe('custom title bar', () => {
+  test('the window buttons, grips and maximize glyph drive the real window', async () => {
+    const r = await cdp.eval(`
+      window.__mock.reset();
+      window.__mock.maximized = false;
+      document.getElementById('titlebar-minimize').click();
+      document.getElementById('titlebar-maximize').click();
+      await new Promise((r) => setTimeout(r, 20));
+      const afterMax = {
+        cls: document.body.classList.contains('window-maximized'),
+        title: document.getElementById('titlebar-maximize').title,
+        grips: getComputedStyle(document.getElementById('resize-grips')).display,
+      };
+      document.getElementById('titlebar-maximize').click();
+      await new Promise((r) => setTimeout(r, 20));
+      const afterRestore = document.body.classList.contains('window-maximized');
+      // Snap / double-click maximize without the button: only the resize event says so.
+      window.__mock.maximized = true;
+      window.__mock.resized();
+      await new Promise((r) => setTimeout(r, 20));
+      const afterSnap = document.body.classList.contains('window-maximized');
+      window.__mock.maximized = false;
+      window.__mock.resized();
+      await new Promise((r) => setTimeout(r, 20));
+      const grip = document.querySelector('.resize-grip.corner-se');
+      grip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      document.getElementById('titlebar-close').click();
+      return {
+        calls: window.__mock.calls.filter((c) => c.cmd.startsWith('window:'))
+          .map((c) => c.cmd + (c.args ? ':' + c.args.direction : '')),
+        afterMax, afterRestore, afterSnap,
+      };
+    `);
+    assert.deepEqual(r.calls, [
+      'window:minimize', 'window:toggleMaximize', 'window:toggleMaximize',
+      'window:startResizeDragging:SouthEast', 'window:close',
+    ]);
+    assert.deepEqual(r.afterMax, { cls: true, title: 'Restore down', grips: 'none' });
+    assert.equal(r.afterRestore, false);
+    assert.equal(r.afterSnap, true, 'a maximize from outside the button did not flip the glyph');
+  });
+
+  test('the title bar sits on top and the settings menu opens below it', async () => {
+    const r = await cdp.eval(`
+      const bar = document.getElementById('titlebar').getBoundingClientRect();
+      const tabs = document.getElementById('tab-bar').getBoundingClientRect();
+      document.getElementById('btn-settings').click();
+      await new Promise((r) => setTimeout(r, 20));
+      const menu = document.getElementById('settings-menu').getBoundingClientRect();
+      // A press on the drag strip closes it, since no click follows a window drag.
+      document.getElementById('titlebar').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      const closed = getComputedStyle(document.getElementById('settings-menu')).display === 'none';
+      return { barTop: bar.top, barH: bar.height, tabsTop: tabs.top, menuTop: menu.top, tabsBottom: tabs.bottom, closed };
+    `);
+    assert.equal(r.barTop, 0);
+    assert.ok(r.barH >= 28, 'title bar collapsed');
+    assert.ok(r.tabsTop >= r.barH, 'tab bar overlaps the title bar');
+    assert.ok(r.menuTop >= r.tabsBottom, 'settings menu opens over the tab bar');
+    assert.ok(r.closed, 'pressing the title bar left the settings menu open');
+  });
+});
+
 describe('keyboard shortcuts', () => {
   test('Ctrl+Shift+Z redoes, Ctrl+Z with shift does not undo', async () => {
     await reset(200, 150);

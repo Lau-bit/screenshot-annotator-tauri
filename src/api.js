@@ -6,7 +6,19 @@ if (!invoke || !dialog) {
   console.error('Tauri API is not available.');
 }
 
+const currentWindow = () => tauri?.window?.getCurrentWindow?.();
+
 window.annotatorAPI = {
+  // The window is undecorated, so the in-page title bar drives these. Moving and
+  // double-click-to-maximize are Tauri's own drag-region script, not these.
+  minimizeWindow: () => currentWindow()?.minimize(),
+  toggleMaximizeWindow: () => currentWindow()?.toggleMaximize(),
+  closeWindow: () => currentWindow()?.close(),
+  isWindowMaximized: () => currentWindow()?.isMaximized() ?? Promise.resolve(false),
+  onWindowResized: (callback) => currentWindow()?.onResized(() => callback()),
+  // Hands the press to the OS, which runs its own resize loop (snapping and the
+  // minimum size keep working). Direction is a tao ResizeDirection name.
+  startResizeDragging: (direction) => currentWindow()?.startResizeDragging(direction),
   readClipboardImage: () => invoke('read_clipboard_image'),
   readImageFile: (filePath) => invoke('read_image_file', { filePath }),
   writeClipboardImage: (dataURL) => invoke('write_clipboard_image', { dataUrl: dataURL }),

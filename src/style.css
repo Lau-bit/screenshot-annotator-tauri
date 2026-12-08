@@ -11,6 +11,12 @@
   --toolbar-h: 36px;
   --bottom-h: 30px;
   --folder-h: 26px;
+  --titlebar-h: 30px;
+  --titlebar-bg: #181818;
+  --titlebar-text: #cccccc;
+  --titlebar-hover: rgba(255, 255, 255, 0.08);
+  --titlebar-active: rgba(255, 255, 255, 0.14);
+  --titlebar-close: #e5484d;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -26,6 +32,123 @@ html, body {
   flex-direction: column;
   user-select: none;
 }
+
+/* ── Title bar ────────────────────────────────────────────────────────── */
+/* The window is undecorated, so everything Windows would have drawn lives here:
+   the drag strip, the app identity and the three window buttons. */
+
+#titlebar {
+  height: var(--titlebar-h);
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  background: var(--titlebar-bg);
+  color: var(--titlebar-text);
+  border-bottom: 1px solid var(--border);
+  cursor: default;
+  position: relative;
+  z-index: 90;
+}
+
+.titlebar-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 10px;
+  /* Presses land on the strip itself: Tauri's drag script ignores exemptions on
+     SVG children, so the mark must not be a target at all. */
+  pointer-events: none;
+}
+
+.titlebar-mark {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.titlebar-mark-pen { stroke: #ff9500; }
+
+.titlebar-title {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.12s;
+}
+
+/* An inactive window reads dimmer, like the native caption it replaces. */
+body.window-inactive .titlebar-title { color: #777; }
+body.window-inactive .titlebar-mark { opacity: 0.5; }
+
+.titlebar-controls {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* Windows' own proportions: full height, no radius. */
+.titlebar-button {
+  width: 46px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: default;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+.titlebar-button svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.titlebar-button:hover { background: var(--titlebar-hover); }
+.titlebar-button:active { background: var(--titlebar-active); }
+.titlebar-button.danger:hover,
+.titlebar-button.danger:active {
+  background: var(--titlebar-close);
+  color: #fff;
+}
+body.window-inactive .titlebar-button { color: #777; }
+body.window-inactive .titlebar-button:hover { color: var(--titlebar-text); }
+body.window-inactive .titlebar-button.danger:hover { color: #fff; }
+
+/* One button, two glyphs: a square to maximize, the offset pair to restore. */
+.titlebar-glyph-restore,
+body.window-maximized .titlebar-glyph-maximize { display: none; }
+body.window-maximized .titlebar-glyph-restore { display: block; }
+
+/* ── Resize grips ─────────────────────────────────────────────────────── */
+/* position: fixed so the outermost pixel column, the one the cursor actually
+   lands on, belongs to the strip. */
+
+.resize-grips {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  pointer-events: none;
+}
+.resize-grip { position: fixed; pointer-events: auto; }
+.resize-grip.edge-n { top: 0; left: 0; right: 0; height: 4px; cursor: ns-resize; }
+.resize-grip.edge-s { bottom: 0; left: 0; right: 0; height: 4px; cursor: ns-resize; }
+.resize-grip.edge-w { top: 0; bottom: 0; left: 0; width: 4px; cursor: ew-resize; }
+.resize-grip.edge-e { top: 0; bottom: 0; right: 0; width: 4px; cursor: ew-resize; }
+.resize-grip.corner-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.resize-grip.corner-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.resize-grip.corner-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.resize-grip.corner-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+/* A maximized window has no edges to grab; a grip there would un-maximize it on
+   a stray click at the screen edge. */
+body.window-maximized .resize-grips { display: none; }
 
 /* ── Tab bar ──────────────────────────────────────────────────────────── */
 
@@ -122,7 +245,7 @@ html, body {
 
 #settings-menu {
   position: fixed;
-  top: calc(var(--tab-h) + 6px);
+  top: calc(var(--titlebar-h) + var(--tab-h) + 6px);
   right: 8px;
   width: 260px;
   background: var(--panel);

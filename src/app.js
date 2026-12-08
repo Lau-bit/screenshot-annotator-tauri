@@ -248,6 +248,58 @@ btnSettings.addEventListener('click', (e) => {
 settingsMenu.addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', () => setSettingsMenuOpen(false));
 
+// ── Custom title bar ──────────────────────────────────────────────────────────
+// The window is undecorated, so the strip at the top of the page IS the frame:
+// Tauri's drag-region script moves it and maximizes on double-click; this adds
+// the three buttons, the maximize/restore glyph and the edge resize grips.
+
+const titlebar = document.getElementById('titlebar');
+const titlebarMaximize = document.getElementById('titlebar-maximize');
+
+async function syncMaximizedState() {
+  try {
+    const maximized = !!(await window.annotatorAPI.isWindowMaximized());
+    document.body.classList.toggle('window-maximized', maximized);
+    titlebarMaximize.title = maximized ? 'Restore down' : 'Maximize';
+    titlebarMaximize.setAttribute('aria-label', titlebarMaximize.title);
+  } catch {}
+}
+
+document.getElementById('titlebar-minimize').addEventListener('click', () => {
+  window.annotatorAPI.minimizeWindow();
+});
+titlebarMaximize.addEventListener('click', async () => {
+  await window.annotatorAPI.toggleMaximizeWindow();
+  syncMaximizedState();
+});
+document.getElementById('titlebar-close').addEventListener('click', () => {
+  window.annotatorAPI.closeWindow();
+});
+
+// A press on the strip goes to the OS as a window drag, so no click ever reaches
+// document and open menus would stay open while the window moves under them.
+titlebar.addEventListener('mousedown', () => {
+  setSettingsMenuOpen(false);
+  setScaleMenuOpen(false);
+});
+
+for (const grip of document.querySelectorAll('#resize-grips .resize-grip')) {
+  grip.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.annotatorAPI.startResizeDragging(grip.dataset.resizeDir);
+  });
+}
+
+// Aero Snap and the strip's own double-click maximize without the button, so
+// the glyph follows the window rather than the click made here.
+Promise.resolve(window.annotatorAPI.onWindowResized(syncMaximizedState)).catch(() => {});
+syncMaximizedState();
+
+window.addEventListener('blur', () => document.body.classList.add('window-inactive'));
+window.addEventListener('focus', () => document.body.classList.remove('window-inactive'));
+
 settingSaveWindowShape.addEventListener('click', async () => {
   try {
     await window.annotatorAPI.saveWindowShape();

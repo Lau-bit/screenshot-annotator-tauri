@@ -65,6 +65,24 @@ window.__TAURI__ = {
     save: async () => window.__mock.dialogResult,
     open: async () => window.__mock.dialogResult,
   },
+  // The undecorated window's own title bar drives these; each call is recorded
+  // as 'window:<method>' alongside the invoke() calls.
+  window: {
+    getCurrentWindow: () => {
+      const rec = (name, args) => window.__mock.calls.push({ cmd: 'window:' + name, args });
+      return {
+        minimize: async () => rec('minimize'),
+        close: async () => rec('close'),
+        toggleMaximize: async () => {
+          rec('toggleMaximize');
+          window.__mock.maximized = !window.__mock.maximized;
+        },
+        isMaximized: async () => !!window.__mock.maximized,
+        onResized: async (cb) => { window.__mock.resized = cb; return () => {}; },
+        startResizeDragging: async (direction) => rec('startResizeDragging', { direction }),
+      };
+    },
+  },
 };
 `;
 
