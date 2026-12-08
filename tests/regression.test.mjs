@@ -465,6 +465,61 @@ describe('auto-crop to the visible area', () => {
   });
 });
 
+describe('line thickness', () => {
+  const pickWidth = (w) => cdp.eval(`
+    strokeWidthSelect.value = '${w}';
+    strokeWidthSelect.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
+    return appSettings.strokeWidth;
+  `);
+
+  test('the picked width is the width that gets drawn', async () => {
+    await reset(200, 150);
+    try {
+      const inkRows = async () => cdp.eval(`
+        const ed = editors[0];
+        ed.ctx.clearRect(0, 0, ed.canvas.width, ed.canvas.height);
+        state.tool = 'line';
+        setupCtx(ed);
+        drawShapePreview(ed, 20, 75, 180, 75);
+        const d = ed.ctx.getImageData(100, 0, 1, ed.canvas.height).data;
+        let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++;
+        return n;
+      `);
+      assert.equal(await pickWidth(8), 8);
+      assert.equal(await inkRows(), 8, 'an 8 px pick did not draw an 8 px line');
+      assert.equal(await pickWidth(1), 1);
+      assert.ok(await inkRows() <= 2, 'a 1 px pick drew a thick line');
+    } finally {
+      await pickWidth(6);
+      await cdp.eval(`state.tool = 'rect'; editors[0].ctx.clearRect(0, 0, 9999, 9999); return 1;`);
+    }
+  });
+
+  test('the selection survives a restart, and a bad stored value falls back to 6', async () => {
+    try {
+      await pickWidth(4);   // not the default, so a restore that silently falls back is caught
+      const r = await cdp.eval(`
+        const stored = window.__mock.callsTo('set_settings').at(-1).args.data;
+        window.__mock.settings = JSON.parse(JSON.stringify(stored));
+        strokeWidthSelect.value = '1'; appSettings = defaultAppSettings();   // simulate a fresh start
+        await loadAppSettings();
+        const restored = { setting: appSettings.strokeWidth, dropdown: strokeWidthSelect.value };
+        window.__mock.settings = { strokeWidth: 5 };                        // not an offered value
+        await loadAppSettings();
+        return { stored: stored.strokeWidth, restored,
+                 bad: { setting: appSettings.strokeWidth, dropdown: strokeWidthSelect.value } };
+      `);
+      assert.equal(r.stored, 4, 'the pick was not persisted');
+      assert.deepEqual(r.restored, { setting: 4, dropdown: '4' }, 'the pick was not restored on load');
+      assert.deepEqual(r.bad, { setting: 6, dropdown: '6' }, 'a bad stored width left the dropdown blank');
+    } finally {
+      await cdp.eval(`window.__mock.settings = null; return 1;`);
+      await pickWidth(6);
+    }
+  });
+});
+
 describe('keyboard shortcuts', () => {
   test('Ctrl+Shift+Z redoes, Ctrl+Z with shift does not undo', async () => {
     await reset(200, 150);

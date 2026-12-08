@@ -527,7 +527,8 @@ input[type="range"] {
   background: rgba(0, 119, 255, 0.12);
 }
 
-#text-size-select {
+#text-size-select,
+#stroke-width-select {
   background: #2a2a2a;
   border: 1px solid #3a3a3a;
   color: #aaa;

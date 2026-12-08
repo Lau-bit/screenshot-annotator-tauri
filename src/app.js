@@ -68,6 +68,7 @@ const scaleTriggerLabel = document.getElementById('scale-trigger-label');
 const scaleMenu = document.getElementById('scale-menu');
 let copyScale = 1;
 const textSizeSelect = document.getElementById('text-size-select');
+const strokeWidthSelect = document.getElementById('stroke-width-select');
 const toast = document.getElementById('toast');
 const brightnessSlider = document.getElementById('brightness-slider');
 const contrastSlider = document.getElementById('contrast-slider');
@@ -167,7 +168,16 @@ let appSettings = defaultAppSettings();
 let toastTimer;
 
 function defaultAppSettings() {
-  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true };
+  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true, strokeWidth: 6 };
+}
+
+// Shape/pen line thickness, in image pixels. Only the dropdown's values are
+// accepted, so a hand-edited or stale settings.json can't leave the select blank.
+const STROKE_WIDTHS = [1, 2, 3, 4, 6, 8, 12];
+
+function normalizeStrokeWidth(w) {
+  const n = Number(w);
+  return STROKE_WIDTHS.includes(n) ? n : 6;
 }
 
 function normalizeAppSettings(settings) {
@@ -180,6 +190,7 @@ function normalizeAppSettings(settings) {
     // default true unless explicitly disabled
     measureDefaultScreenshot: s.measureDefaultScreenshot !== false,
     autoCropToZoom: s.autoCropToZoom !== false,
+    strokeWidth: normalizeStrokeWidth(s.strokeWidth),
   };
 }
 
@@ -187,6 +198,7 @@ function applyAppSettingsInputs() {
   settingSquareAppCorners.checked = appSettings.squareAppCorners;
   settingAutoCrop.checked = appSettings.autoCropToZoom;
   updateAutoCropIndicator();
+  strokeWidthSelect.value = String(appSettings.strokeWidth);
   settingMeasureDefaultScreenshot.checked = appSettings.measureDefaultScreenshot;
   settingMeasureOpacity.value = Math.round(appSettings.measureOpacity * 100);
   const scopeShot = appSettings.measureDefaultScreenshot;
@@ -389,7 +401,7 @@ function getCanvasPos(editor, e) {
 function setupCtx(editor) {
   editor.ctx.strokeStyle = state.color;
   editor.ctx.fillStyle = state.color;
-  editor.ctx.lineWidth = 2;
+  editor.ctx.lineWidth = appSettings.strokeWidth;
   editor.ctx.lineJoin = 'round';
   editor.ctx.lineCap = 'round';
   editor.ctx.globalCompositeOperation = 'source-over';
@@ -1380,6 +1392,13 @@ colorPickerInput.addEventListener('input', () => {
 });
 
 btnCustomColor.style.color = state.color;
+
+strokeWidthSelect.addEventListener('change', async () => {
+  appSettings.strokeWidth = normalizeStrokeWidth(strokeWidthSelect.value);
+  // Hand focus back so tool hotkeys keep working right after a pick.
+  strokeWidthSelect.blur();
+  await saveAppSettings();
+});
 
 textSizeSelect.addEventListener('change', () => {
   state.textSize = parseInt(textSizeSelect.value, 10);
