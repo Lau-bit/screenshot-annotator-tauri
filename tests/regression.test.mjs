@@ -377,12 +377,18 @@ describe('auto-crop to the visible area', () => {
       await new Promise((res) => { img.onload = res; img.src = sent; });
       return { dims: [img.width, img.height], active: autoCropActive(ed),
                setting: appSettings.autoCropToZoom,
-               lamp: btnAutoCrop.className };
+               lamp: btnAutoCrop.className,
+               label: autoCropStateLabel.textContent,
+               framed: ed.pane.classList.contains('autocrop-live'),
+               note: autoCropNote.hidden };
     `);
     assert.equal(r.setting, true, 'auto-crop should default on');
     assert.equal(r.active, false, 'auto-crop must stand down at minimum zoom');
     assert.deepEqual(r.dims, [1200, 900], 'the floor state must copy the whole image');
     assert.match(r.lamp, /state-armed/, 'the lamp should read armed-but-idle at the floor');
+    assert.equal(r.label, '', 'armed-but-idle is shown by the lamp alone');
+    assert.equal(r.framed, false, 'the pane frame must not claim a crop at the floor');
+    assert.equal(r.note, true, 'the "Copy = visible area" note must hide at the floor');
   });
 
   test('a copy while zoomed in sends only the visible slice', async () => {
@@ -399,10 +405,16 @@ describe('auto-crop to the visible area', () => {
       await new Promise((res) => { img.onload = res; img.src = sent; });
       return { dims: [img.width, img.height], vis, active: autoCropActive(ed),
                lamp: btnAutoCrop.className,
+               label: autoCropStateLabel.textContent,
+               framed: ed.pane.classList.contains('autocrop-live'),
+               note: autoCropNote.hidden,
                toast: document.getElementById('toast').textContent };
     `);
     assert.equal(r.active, true);
     assert.match(r.lamp, /state-active/, 'the lamp should read active while it will crop');
+    assert.equal(r.label, 'Cropping');
+    assert.equal(r.note, false, 'the "Copy = visible area" note should show while cropping');
+    assert.equal(r.framed, true, 'the pane should be framed while the copy will crop');
     const expW = Math.min(1200, r.vis.x + r.vis.w) - Math.max(0, r.vis.x);
     const expH = Math.min(900, r.vis.y + r.vis.h) - Math.max(0, r.vis.y);
     assert.deepEqual(r.dims, [expW, expH], 'the clipboard did not match the visible slice');
@@ -441,10 +453,14 @@ describe('auto-crop to the visible area', () => {
         const img = new Image();
         await new Promise((res) => { img.onload = res; img.src = sent; });
         return { dims: [img.width, img.height], lamp: btnAutoCrop.className,
+                 label: autoCropStateLabel.textContent,
+                 framed: ed.pane.classList.contains('autocrop-live'),
                  checkbox: settingAutoCrop.checked };
       `);
       assert.deepEqual(r.dims, [1200, 900], 'the toggle did not stop the crop');
       assert.match(r.lamp, /state-off/);
+      assert.equal(r.label, 'OFF');
+      assert.equal(r.framed, false, 'the pane frame must clear when auto-crop is off');
       assert.equal(r.checkbox, false, 'the settings checkbox did not follow the lamp');
     } finally {
       assert.equal(await setAutoCrop(true), true);

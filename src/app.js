@@ -91,6 +91,8 @@ const settingMeasureDefaultScreenshot = document.getElementById('setting-measure
 const settingMeasureOpacity = document.getElementById('setting-measure-opacity');
 const settingAutoCrop = document.getElementById('setting-auto-crop');
 const btnAutoCrop = document.getElementById('btn-auto-crop');
+const autoCropStateLabel = document.getElementById('auto-crop-state');
+const autoCropNote = document.getElementById('auto-crop-note');
 
 function getCtx(canvas) {
   return canvas.getContext('2d', { willReadFrequently: true });
@@ -687,6 +689,12 @@ function updateAutoCropIndicator() {
   btnAutoCrop.classList.toggle('state-armed', on && !active);
   btnAutoCrop.classList.toggle('state-off', !on);
   btnAutoCrop.setAttribute('aria-pressed', on ? 'true' : 'false');
+  // Armed-but-idle carries no word: the lamp alone says it.
+  if (autoCropStateLabel) autoCropStateLabel.textContent = !on ? 'OFF' : active ? 'Cropping' : '';
+  if (autoCropNote) autoCropNote.hidden = !active;
+  // Frame the pane whose copy will be cropped, so the state is visible where
+  // the eye already is — not only in the bottom-bar corner.
+  editors.forEach((ed) => ed.pane.classList.toggle('autocrop-live', active && ed === editor));
   btnAutoCrop.title = !on
     ? 'Auto-crop off — Copy takes the whole image (click to turn on)'
     : active
