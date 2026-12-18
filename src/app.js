@@ -1,5 +1,13 @@
 'use strict';
 
+// No WebView Back / Refresh / Inspect menu anywhere in the app chrome (the canvas
+// pane already suppressed it); text fields keep it for paste.
+document.addEventListener('contextmenu', (e) => {
+  const t = e.target;
+  if (t instanceof Element && t.closest("input, textarea, [contenteditable=''], [contenteditable='true']")) return;
+  e.preventDefault();
+});
+
 const UNDO_LIMIT = 50;
 const ERASE_RADIUS = 15;
 
