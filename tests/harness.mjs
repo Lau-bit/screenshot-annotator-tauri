@@ -148,7 +148,7 @@ class CDP {
           this.pending.delete(id);
           reject(new Error(`CDP timeout: ${method}`));
         }
-      }, 60000);
+      }, 60000).unref(); // or every run idles a full minute after its last test
     });
   }
 

@@ -996,3 +996,142 @@ input[type="range"] {
 .m-ref.axis-h .m-label-v,
 .m-ref.axis-v .m-mark-h,
 .m-ref.axis-v .m-label-h { opacity: 0.4; }
+
+/* ── Color tool ───────────────────────────────────────────────────────── */
+
+/* Lives inside the scaled canvas wrapper, so line widths are divided by the zoom
+   to stay constant on screen. Black + white reads on any image. */
+.pick-marker {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  outline: calc(1px * var(--inv-zoom, 1)) solid #fff;
+  box-shadow: 0 0 0 calc(2px * var(--inv-zoom, 1)) #000;
+}
+.pick-marker[hidden] { display: none; }
+/* The crop handles sit on the image's corners and edges, where they would cover
+   the pixels there and swallow a pick. */
+body.picking .crop-handle { visibility: hidden; }
+/* One pixel is invisible when zoomed out: ring it. */
+.pick-marker.pixel::after {
+  content: '';
+  position: absolute;
+  inset: calc(-7px * var(--inv-zoom, 1));
+  border: calc(2px * var(--inv-zoom, 1)) solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 calc(1px * var(--inv-zoom, 1)) #000, inset 0 0 0 calc(1px * var(--inv-zoom, 1)) #000;
+}
+
+#pick-panel {
+  width: 264px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  padding: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #444 transparent;
+}
+#pick-panel[hidden] { display: none; }
+
+.pick-title {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.pick-head { display: flex; align-items: center; justify-content: space-between; }
+.pick-section { margin: 14px 0 4px; }
+
+.icon { width: 12px; height: 12px; flex-shrink: 0; }
+.tool-btn-icon { display: flex; align-items: center; padding: 3px 7px; }
+.tool-btn-icon .icon { width: 15px; height: 15px; }
+
+/* The pipette marks everything in the panel that copies when clicked. */
+.pick-copy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  color: #aaa;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.pick-copy:hover { border-color: #666; color: var(--text); background: #2a2a2a; }
+.pick-row .icon,
+.pick-color .icon { color: #777; }
+.pick-row .icon { margin-left: auto; }
+.pick-row:hover .icon,
+.pick-color:hover .icon { color: var(--text); }
+.pick-dim { color: var(--text-muted); font-size: 11px; }
+.pick-mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; }
+.pick-hint { color: var(--text-muted); line-height: 1.5; margin-top: 6px; }
+
+.pick-swatch {
+  display: block;
+  border: 1px solid #555;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.pick-live {
+  display: flex;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #3a3a3a;
+}
+#pick-loupe {
+  width: 99px;
+  height: 99px;
+  flex-shrink: 0;
+  background: #141414;
+  border-radius: 3px;
+  image-rendering: pixelated;
+}
+.pick-live-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.pick-live-info .pick-swatch { height: 24px; }
+
+.pick-main { display: flex; gap: 8px; margin: 8px 0 12px; }
+.pick-main > .pick-swatch { width: 36px; }
+.pick-main > div { flex: 1; min-width: 0; }
+.pick-avg-label { padding: 0 4px 2px; }
+
+.pick-row,
+.pick-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: 2px 4px;
+  text-align: left;
+  white-space: nowrap;
+}
+.pick-row { gap: 6px; }
+.pick-row:hover,
+.pick-color:hover { background: #333; }
+
+.pick-channel { margin-bottom: 8px; }
+.pick-channel-head { display: flex; justify-content: space-between; margin-bottom: 3px; }
+.pick-bar { position: relative; height: 8px; background: #111; border-radius: 2px; overflow: hidden; }
+.pick-fill { position: absolute; inset: 0 auto 0 0; background: var(--ch); }
+/* Lowest to highest value in the area, over the average fill. */
+.pick-range { position: absolute; bottom: 0; height: 2px; min-width: 2px; background: #fff; }
+.ch-red { --ch: #f04848; }
+.ch-green { --ch: #35b85a; }
+.ch-blue { --ch: #4a86ff; }
+
+.pick-color { padding: 3px 4px; }
+.pick-color .pick-swatch { width: 26px; height: 26px; }
+.pick-share { margin-left: auto; font-variant-numeric: tabular-nums; }

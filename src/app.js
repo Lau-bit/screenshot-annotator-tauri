@@ -119,6 +119,7 @@ function makeEditor(index, ids) {
     textInput: document.getElementById(ids.textInput),
     textDragHandle: document.getElementById(ids.textDragHandle),
     measureLayer: document.getElementById(ids.measureLayer),
+    pickMarker: document.getElementById(ids.pickMarker),
     versionIndex: -1,
     zoom: 1,
     panX: 0,
@@ -159,6 +160,7 @@ const editors = [
     textInput: 'text-input',
     textDragHandle: 'text-drag-handle',
     measureLayer: 'measure-layer',
+    pickMarker: 'pick-marker',
   }),
   makeEditor(1, {
     pane: 'editor-right',
@@ -171,6 +173,7 @@ const editors = [
     textInput: 'text-input-right',
     textDragHandle: 'text-drag-handle-right',
     measureLayer: 'measure-layer-right',
+    pickMarker: 'pick-marker-right',
   }),
 ];
 
@@ -423,6 +426,7 @@ function clearEditor(editor) {
   editor.cropOverlay.classList.remove('active');
   editor.textInputWrapper.style.display = 'none';
   editor.emptyHint.style.display = '';
+  schedulePickRefresh();
 }
 
 function imageDataToCanvas(imageData) {
@@ -545,6 +549,8 @@ function applyTransform(editor) {
   editor.canvasWrapper.style.transform =
     `translate(${editor.panX}px,${editor.panY}px) scale(${editor.zoom}) ` +
     `translate(${cx}px,${cy}px) rotate(${rotation}deg) translate(${-cx}px,${-cy}px)`;
+  // Lets overlays inside the scaled wrapper keep a constant on-screen line width.
+  editor.canvasWrapper.style.setProperty('--inv-zoom', 1 / editor.zoom);
 
   if (editor === activeEditor()) {
     rotationDisplay.textContent = Math.round(((rotation % 360) + 360) % 360) + '°';
@@ -730,6 +736,7 @@ function updateCropOverlayDOM(editor) {
 }
 
 function applyBC(editor) {
+  schedulePickRefresh();
   const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
   if (!v) {
     editor.baseCanvas.style.filter = '';
@@ -787,6 +794,7 @@ function markVersionChanged(editor) {
   v.modified = true;
   saveEditorCanvasToVersion(editor);
   refreshEditorsForVersion(editor.versionIndex, editor);
+  schedulePickRefresh();
 }
 
 function eraseAtPoint(editor, x, y) {
@@ -805,6 +813,10 @@ function onCanvasMouseDown(editor, e) {
   if (e.button !== 0) return;
   if (e.ctrlKey) return;
   if (state.tool === 'text') return;
+  if (state.tool === 'pick') {
+    beginPick(editor, e);
+    return;
+  }
 
   const { x, y } = getCanvasPos(editor, e);
   editor.isDrawing = true;
@@ -1416,6 +1428,7 @@ document.querySelectorAll('.tool-btn').forEach((btn) => {
       editor.canvas.style.cursor = state.tool === 'text' ? 'text' : 'crosshair';
       if (state.tool !== 'text') editor.textInputWrapper.style.display = 'none';
     });
+    syncPickPanel();
   });
 });
 
@@ -2132,11 +2145,299 @@ settingMeasureOpacity.addEventListener('input', () => {
 });
 settingMeasureOpacity.addEventListener('change', () => { saveAppSettings(); });
 
+/* ── Color tool ─────────────────────────────────────────────────────────── */
+// Click reads one pixel, drag reads an area. Colours are read as shown (image
+// with its brightness/contrast, annotations on top), i.e. what an export holds.
+
+// Above this many pixels an area is sampled on an even grid instead of in full.
+const PICK_MAX_PIXELS = 2_000_000;
+const PICK_DRAG_THRESHOLD = 4; // screen px; less than this is a click
+const LOUPE_CELLS = 11;
+
+const pickPanel = document.getElementById('pick-panel');
+const pickLoupe = document.getElementById('pick-loupe');
+const pickLiveSwatch = document.getElementById('pick-live-swatch');
+const pickLiveHex = document.getElementById('pick-live-hex');
+const pickLiveRgb = document.getElementById('pick-live-rgb');
+const pickLivePos = document.getElementById('pick-live-pos');
+const pickResult = document.getElementById('pick-result');
+
+let pickDrag = null;      // { editor, version, startX, startY, from, rect }
+let pickSelection = null; // { editor, version, rect }
+let pickRefreshTimer = 0;
+let pickReport = null;    // { info, palette }: the texts behind the two Copy buttons
+
+// Composite an image-pixel rect at 1/step size. With smoothing off every output
+// pixel is a real source pixel, never a blend of neighbours.
+function readShownPixels(editor, { x, y, w, h }, step = 1) {
+  const v = state.versions[editor.versionIndex];
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w / step));
+  c.height = Math.max(1, Math.floor(h / step));
+  const ctx = getCtx(c);
+  ctx.imageSmoothingEnabled = false;
+  const src = [x, y, c.width * step, c.height * step, 0, 0, c.width, c.height];
+  if (v.brightness !== 100 || v.contrast !== 100) {
+    ctx.filter = `brightness(${v.brightness / 100}) contrast(${v.contrast / 100})`;
+  }
+  ctx.drawImage(editor.baseCanvas, ...src);
+  ctx.filter = 'none';
+  ctx.drawImage(editor.canvas, ...src);
+  return { canvas: c, data: ctx.getImageData(0, 0, c.width, c.height).data };
+}
+
+function pixelFromEvent(editor, e) {
+  const { x, y } = getCanvasPos(editor, e);
+  return {
+    x: clamp(Math.floor(x), 0, editor.canvas.width - 1),
+    y: clamp(Math.floor(y), 0, editor.canvas.height - 1),
+  };
+}
+
+function rectFromPixels(a, b) {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.abs(a.x - b.x) + 1, h: Math.abs(a.y - b.y) + 1 };
+}
+
+function renderPickMarkers() {
+  const shown = state.tool === 'pick' ? (pickDrag || pickSelection) : null;
+  editors.forEach((editor) => {
+    const marker = editor.pickMarker;
+    marker.hidden = !shown || shown.editor !== editor;
+    if (marker.hidden) return;
+    const { x, y, w, h } = shown.rect;
+    marker.classList.toggle('pixel', w === 1 && h === 1);
+    Object.assign(marker.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  });
+}
+
+function renderPickLive(editor, e) {
+  const ctx = pickLoupe.getContext('2d');
+  ctx.clearRect(0, 0, pickLoupe.width, pickLoupe.height);
+  if (!editor || editor.versionIndex < 0) {
+    pickLiveSwatch.style.background = '';
+    pickLiveHex.textContent = '–';
+    pickLiveRgb.textContent = '';
+    pickLivePos.textContent = '';
+    return;
+  }
+  const { x, y } = pixelFromEvent(editor, e);
+  const half = LOUPE_CELLS >> 1;
+  const { canvas, data } = readShownPixels(editor, { x: x - half, y: y - half, w: LOUPE_CELLS, h: LOUPE_CELLS });
+  const cell = pickLoupe.width / LOUPE_CELLS;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(canvas, 0, 0, pickLoupe.width, pickLoupe.height);
+  ctx.strokeStyle = '#000';
+  ctx.strokeRect(half * cell - 0.5, half * cell - 0.5, cell + 1, cell + 1);
+  ctx.strokeStyle = '#fff';
+  ctx.strokeRect(half * cell - 1.5, half * cell - 1.5, cell + 3, cell + 3);
+
+  const [r, g, b] = data.subarray((half * LOUPE_CELLS + half) * 4);
+  pickLiveSwatch.style.background = rgbToHex(r, g, b);
+  pickLiveHex.textContent = rgbToHex(r, g, b);
+  pickLiveRgb.textContent = `${r}, ${g}, ${b}`;
+  pickLivePos.textContent = `x ${x}, y ${y}`;
+}
+
+function formatShare(share) {
+  const p = share * 100;
+  if (p > 0 && p < 0.1) return '<0.1%';
+  return (p >= 99.95 ? '100' : p.toFixed(1)) + '%';
+}
+
+function formatColorValues(r, g, b) {
+  const hsl = rgbToHsl(r, g, b);
+  return { hex: rgbToHex(r, g, b), rgb: `rgb(${r}, ${g}, ${b})`, hsl: `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)` };
+}
+
+// The panel as plain text, for pasting into a note, a ticket or a chat.
+function buildPickReport(rect, step, a) {
+  if (!a.avg) return null;
+  const isPixel = rect.w === 1 && rect.h === 1;
+  const { hex, rgb, hsl } = formatColorValues(...a.avg);
+  const palette = a.colors.map((c) => {
+    const v = formatColorValues(c.r, c.g, c.b);
+    return `${v.hex}  ${v.rgb}  ${formatShare(c.share)}${c.exact ? '' : '  (average of similar shades)'}`;
+  });
+  const lines = [
+    isPixel ? `Pixel at x ${rect.x}, y ${rect.y}` : `Area ${rect.w} × ${rect.h} px at x ${rect.x}, y ${rect.y}`,
+    ...(isPixel ? [] : ['', 'Average color']),
+    `HEX: ${hex}`, `RGB: ${rgb}`, `HSL: ${hsl}`, '',
+    ...['Red', 'Green', 'Blue'].map((name, i) => `${name}: ${a.avg[i]} (${Math.round(a.avg[i] / 2.55)}%)` +
+      (isPixel ? '' : `, range ${a.min[i]}–${a.max[i]}`)),
+  ];
+  if (!isPixel) {
+    lines.push('', 'Main colors', ...palette);
+    if (a.otherShare > 0) lines.push(`Other colors ${formatShare(a.otherShare)}`);
+  }
+  if (a.transparent > 0) lines.push(`Transparent ${formatShare(a.transparent)} (not counted)`);
+  if (step > 1) lines.push(`Large area: 1 pixel in ${step * step} was read`);
+  return { info: lines.join('\n'), palette: palette.join('\n') };
+}
+
+const PIPETTE_ICON = '<svg class="icon" aria-hidden="true"><use href="#icon-pipette" /></svg>';
+
+// Every interpolated value below is a number or a string built from numbers.
+function buildPickResultHTML(rect, step, a) {
+  const isPixel = rect.w === 1 && rect.h === 1;
+  const copyButton = (what, label, title) =>
+    `<button type="button" class="pick-copy" data-copy-report="${what}" title="${title}">${PIPETTE_ICON}${label}</button>`;
+  let html = `<div class="pick-head"><span class="pick-title">${isPixel ? 'Pixel' : 'Area'}</span>` +
+    (a.avg ? copyButton('info', 'Copy all', 'Copy everything shown here as text') : '') + '</div>' +
+    `<div class="pick-dim">${isPixel ? '' : `${rect.w} × ${rect.h} px at `}x ${rect.x}, y ${rect.y}</div>`;
+  if (!a.avg) return html + '<div class="pick-hint">Fully transparent, no color here.</div>';
+
+  const [r, g, b] = a.avg;
+  const { hex, rgb, hsl } = formatColorValues(r, g, b);
+  const row = (label, value) =>
+    `<button type="button" class="pick-row" data-copy="${value}" title="Copy ${value}">` +
+    `<span class="pick-dim">${label}</span><span class="pick-mono">${value}</span>${PIPETTE_ICON}</button>`;
+  html += `<div class="pick-main"><span class="pick-swatch" style="background:${hex}"></span><div>` +
+    (isPixel ? '' : '<div class="pick-dim pick-avg-label">Average color</div>') +
+    row('HEX', hex) + row('RGB', rgb) + row('HSL', hsl) +
+    '</div></div>';
+
+  ['Red', 'Green', 'Blue'].forEach((name, i) => {
+    const pct = (n) => (n / 255 * 100).toFixed(1) + '%';
+    const range = isPixel ? '' :
+      `<span class="pick-range" style="left:${pct(a.min[i])};width:${pct(a.max[i] - a.min[i])}"></span>`;
+    html += `<div class="pick-channel ch-${name.toLowerCase()}">` +
+      `<div class="pick-channel-head"><span>${name}</span>` +
+      `<span class="pick-mono">${a.avg[i]} <span class="pick-dim">${Math.round(a.avg[i] / 2.55)}%</span></span></div>` +
+      `<div class="pick-bar"><span class="pick-fill" style="width:${pct(a.avg[i])}"></span>${range}</div>` +
+      (isPixel ? '' : `<div class="pick-dim">range ${a.min[i]}–${a.max[i]}</div>`) + '</div>';
+  });
+
+  if (!isPixel) {
+    html += '<div class="pick-head pick-section"><span class="pick-title" title="Near shades are counted together. ≈ marks the average of a group of similar shades.">Main colors</span>' +
+      copyButton('palette', 'Copy list', 'Copy the main colors with their shares') + '</div>';
+    for (const c of a.colors) {
+      const h = rgbToHex(c.r, c.g, c.b);
+      html += `<button type="button" class="pick-color" data-copy="${h}" title="Copy ${h}">` +
+        `<span class="pick-swatch" style="background:${h}"></span>` +
+        `<span class="pick-mono">${c.exact ? '' : '≈'}${h}<br><span class="pick-dim">${c.r}, ${c.g}, ${c.b}</span></span>` +
+        `<span class="pick-share">${formatShare(c.share)}</span>${PIPETTE_ICON}</button>`;
+    }
+    if (a.otherShare > 0) html += `<div class="pick-dim">Other colors ${formatShare(a.otherShare)}</div>`;
+  }
+  if (a.transparent > 0) html += `<div class="pick-dim">Transparent ${formatShare(a.transparent)} (not counted)</div>`;
+  if (step > 1) html += `<div class="pick-dim">Large area: 1 pixel in ${step * step} was read</div>`;
+  return html;
+}
+
+function renderPickResult() {
+  const sel = pickSelection;
+  pickReport = null;
+  if (!sel) {
+    pickResult.innerHTML = '<div class="pick-hint">Click a pixel or drag over an area to see its colors.</div>';
+    return;
+  }
+  const step = Math.max(1, Math.ceil(Math.sqrt(sel.rect.w * sel.rect.h / PICK_MAX_PIXELS)));
+  const { data } = readShownPixels(sel.editor, sel.rect, step);
+  const analysis = analyzePixels(data);
+  pickReport = buildPickReport(sel.rect, step, analysis);
+  pickResult.innerHTML = buildPickResultHTML(sel.rect, step, analysis);
+}
+
+function syncPick() {
+  // The selection belongs to one version in one pane; drop it when either goes.
+  const holds = (p) => p && !p.editor.pane.hidden && state.versions[p.editor.versionIndex] === p.version;
+  if (!holds(pickSelection)) pickSelection = null;
+  if (!holds(pickDrag)) pickDrag = null;
+  renderPickMarkers();
+  if (state.tool === 'pick') renderPickResult();
+}
+
+// The pixels under a selection can change without a new pick (undo, brightness,
+// bake, another tab). Debounced, because a slider drag fires continuously.
+function schedulePickRefresh() {
+  if (state.tool !== 'pick') return;
+  clearTimeout(pickRefreshTimer);
+  pickRefreshTimer = setTimeout(syncPick, 80);
+}
+
+function syncPickPanel() {
+  const show = state.tool === 'pick';
+  if (pickPanel.hidden === show) {
+    pickPanel.hidden = !show;
+    document.body.classList.toggle('picking', show);
+    refitVisibleEditors(); // the panel takes its width from the panes
+    renderPickLive(null);
+  }
+  pickDrag = null;
+  syncPick();
+}
+
+function beginPick(editor, e) {
+  const from = pixelFromEvent(editor, e);
+  pickDrag = {
+    editor,
+    version: state.versions[editor.versionIndex],
+    startX: e.clientX,
+    startY: e.clientY,
+    from,
+    rect: rectFromPixels(from, from),
+  };
+  renderPickMarkers();
+}
+
+function updatePickDrag(e) {
+  const d = pickDrag;
+  const moved = Math.hypot(e.clientX - d.startX, e.clientY - d.startY) >= PICK_DRAG_THRESHOLD;
+  d.rect = rectFromPixels(d.from, moved ? pixelFromEvent(d.editor, e) : d.from);
+}
+
+document.addEventListener('mousemove', (e) => {
+  if (!pickDrag) return;
+  updatePickDrag(e);
+  renderPickMarkers();
+});
+
+document.addEventListener('mouseup', (e) => {
+  if (!pickDrag || e.button !== 0) return;
+  updatePickDrag(e);
+  const { editor, version, rect } = pickDrag;
+  pickDrag = null;
+  pickSelection = { editor, version, rect };
+  syncPick();
+});
+
+editors.forEach((editor) => {
+  editor.canvas.addEventListener('mousemove', (e) => {
+    if (state.tool === 'pick') renderPickLive(editor, e);
+  });
+  editor.canvas.addEventListener('mouseleave', () => {
+    if (state.tool === 'pick') renderPickLive(null);
+  });
+});
+
+// Not navigator.clipboard: WebView2 answers that with a permission prompt.
+function copyText(text) {
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  document.body.appendChild(field);
+  field.select();
+  const ok = document.execCommand('copy');
+  field.remove();
+  return ok;
+}
+
+pickPanel.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-copy], [data-copy-report]');
+  if (!target) return;
+  const { copy, copyReport } = target.dataset;
+  const text = copy || pickReport[copyReport];
+  const what = copy || (copyReport === 'info' ? 'color information' : 'main colors');
+  showToast(copyText(text) ? `Copied ${what}` : 'Copy failed');
+});
+
 // Refit only the panes still showing the automatic fit. Once the user has
 // zoomed or panned deliberately, a resize (or a DPI change, which arrives as
 // one) must keep their view instead of snapping back to fit and losing the
 // detail they were looking at.
-window.addEventListener('resize', () => {
+function refitVisibleEditors() {
   visibleEditors().forEach((editor) => {
     if (editor.viewAdjusted) {
       clampView(editor);
@@ -2145,7 +2446,8 @@ window.addEventListener('resize', () => {
       fitToArea(editor);
     }
   });
-});
+}
+window.addEventListener('resize', refitVisibleEditors);
 
 async function init() {
   await loadAppSettings();

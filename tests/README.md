@@ -5,7 +5,7 @@ Two suites, plus tools for driving the real app.
 ## `npm test` — frontend regression suite
 
 ```
-npm test          # node --test tests/regression.test.mjs
+npm test          # regression.test.mjs + color-pick.test.mjs, in parallel
 ```
 
 Serves the real `src/` over loopback with a mock Tauri bridge injected ahead of
@@ -24,6 +24,9 @@ Every case names a real defect that it failed on before the fix:
 | zoom and view | every window resize called `fitToArea`, discarding a deliberate zoom |
 | keyboard | Ctrl+Shift+Z did nothing (only Ctrl+Y redid) |
 | cancellation, save/reopen | round-trip fidelity, and that a cancelled dialog writes nothing |
+
+`color-pick.test.mjs` covers the Color tool (pixel/area picks, the RGB panel) with
+real CDP mouse input. Set `PICK_SHOT=<path prefix>` to also write screenshots.
 
 The bridge is served as a same-origin file (`/__mock.js`), not inlined: the page
 ships a CSP with `script-src 'self'` that silently drops inline scripts.
