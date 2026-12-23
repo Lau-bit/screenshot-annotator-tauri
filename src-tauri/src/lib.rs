@@ -15,6 +15,7 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 #[cfg(target_os = "windows")]
@@ -215,14 +216,33 @@ struct WindowBounds {
     height: u32,
 }
 
+/// Rename over `to`. Windows refuses for a moment while another rename is landing
+/// on it, or while a viewer or a virus scanner holds it open.
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match fs::rename(from, to) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 40 => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Write a file so that a crash or a full disk leaves the previous version whole:
 /// the bytes go to a sibling first, which then takes the file's place. Both
 /// settings.json and an autosave are rewritten over their only good copy.
+///
+/// Each write has its own sibling: image saves run off the main thread, and two of
+/// one file sharing a name made the second fail after the picture was saved.
 fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
+    name.push(format!(".{}.tmp", WRITES.fetch_add(1, Ordering::Relaxed)));
     let temp = path.with_file_name(name);
-    let result = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, path));
+    let result = fs::write(&temp, bytes).and_then(|()| replace_file(&temp, path));
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -865,6 +885,33 @@ mod tests {
         fs::create_dir_all(taken.join("x")).unwrap();
         assert!(write_replacing(&taken, b"nope").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn overlapping_saves_of_one_file_all_succeed() {
+        let dir = std::env::temp_dir().join(format!("annotator-overlap-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("shot.png");
+        let bytes = vec![7u8; 4_000_000];
+        for round in 0..100 {
+            std::thread::scope(|scope| {
+                let saves: Vec<_> = (0..2)
+                    .map(|save| {
+                        let (file, bytes) = (&file, &bytes);
+                        scope.spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_micros(save * (round % 25) * 400));
+                            write_replacing(file, bytes)
+                        })
+                    })
+                    .collect();
+                for save in saves {
+                    save.join().unwrap().expect("a save failed");
+                }
+            });
+        }
+        assert_eq!(fs::read(&file).unwrap().len(), bytes.len());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "temp file left behind");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

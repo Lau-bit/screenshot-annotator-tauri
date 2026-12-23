@@ -1587,9 +1587,11 @@ document.addEventListener('keydown', (e) => {
     setSettingsMenuOpen(false);
     setScaleMenuOpen(false);
   }
-  if (e.ctrlKey && key === 'v' && !e.shiftKey && !e.repeat) {
+  // Every Ctrl+V is taken here, repeats and Shift included: one left to the
+  // browser arrives as a `paste` event below and pastes after all.
+  if (e.ctrlKey && key === 'v') {
     e.preventDefault();
-    pasteFromClipboard();
+    if (!e.shiftKey && !e.repeat) pasteFromClipboard();
   }
   if (e.ctrlKey && key === 'c' && !hasActiveTextInput()) {
     e.preventDefault();
@@ -1597,7 +1599,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey && key === 's') {
     e.preventDefault();
-    save();
+    if (!e.repeat) save();
   }
 });
 

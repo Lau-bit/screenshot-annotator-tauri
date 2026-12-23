@@ -342,6 +342,35 @@ describe('saving', () => {
     await cdp.eval('window.__mock.reset(); autosaveQueue = Promise.resolve();');
   });
 
+  // A held chord: one press, then the key repeats the OS sends.
+  const holdCtrl = async (letter, repeats, { shift = false } = {}) => {
+    const key = { key: letter, code: `Key${letter.toUpperCase()}`, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0), modifiers: shift ? 10 : 2 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+    for (let i = 0; i < repeats; i++) await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...key });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    await settle();
+  };
+
+  // The key repeats used to get past the guard as native paste events: a held
+  // Ctrl+V filled the tab strip.
+  test('a held Ctrl+V pastes once', async () => {
+    await reset(400, 300);
+    await holdCtrl('v', 5);
+    assert.equal(await cdp.eval('return state.versions.length;'), 2);
+  });
+
+  test('Ctrl+Shift+V pastes nothing', async () => {
+    await reset(400, 300);
+    await holdCtrl('v', 0, { shift: true });
+    assert.equal(await cdp.eval('return state.versions.length;'), 1);
+  });
+
+  test('a held Ctrl+S saves once', async () => {
+    await reset(400, 300);
+    await holdCtrl('s', 5);
+    assert.equal(await cdp.eval(`return window.__mock.callsTo('save_file').length;`), 1);
+  });
+
   test('no page errors were raised by any of this', () => {
     assert.deepEqual(cdp.logs.filter((l) => l.startsWith('EXCEPTION')), []);
   });
