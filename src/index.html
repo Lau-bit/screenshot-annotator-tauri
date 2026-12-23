@@ -5,7 +5,12 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none';">
   <title>Screenshot Annotator</title>
+  <!-- Before the first paint; see themes.js. -->
+  <script src="themes.js" data-prefix="annotator"
+    data-original="#1b1b1e #232327 #2c2c31 #35353b #f0f0f3 #b9b9c3"
+    data-original-colours="#2b8aff #ffb340 #7dbaff #ffc870 #b9b9c3"></script>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="themes.css">
 </head>
 <body>
 
@@ -67,6 +72,10 @@
   </div>
 
   <div id="settings-menu" aria-hidden="true">
+    <details class="style-section">
+      <summary>Style</summary>
+      <div id="style-picker"></div>
+    </details>
     <div class="settings-section-title">Window</div>
     <button type="button" class="settings-action" id="setting-save-window-shape">Save current window shape and size</button>
     <label class="settings-option">

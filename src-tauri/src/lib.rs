@@ -1,3 +1,5 @@
+mod shared_style;
+
 use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose, Engine as _};
 #[cfg(target_os = "windows")]
@@ -672,7 +674,9 @@ pub fn run() {
             }
             Ok(())
         })
+        .plugin(shared_style::init())
         .invoke_handler(tauri::generate_handler![
+            shared_style::shared_style_pick,
             ensure_folder,
             get_default_save_folder,
             get_settings,
