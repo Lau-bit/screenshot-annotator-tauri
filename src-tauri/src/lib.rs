@@ -8,7 +8,12 @@ use image::{codecs::bmp::BmpDecoder, ImageDecoder};
 use image::{codecs::png::PngEncoder, ColorType, ImageEncoder, ImageReader};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{borrow::Cow, fs, io::Cursor, path::PathBuf};
+use std::{
+    borrow::Cow,
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -208,6 +213,20 @@ struct WindowBounds {
     height: u32,
 }
 
+/// Write a file so that a crash or a full disk leaves the previous version whole:
+/// the bytes go to a sibling first, which then takes the file's place. Both
+/// settings.json and an autosave are rewritten over their only good copy.
+fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let temp = path.with_file_name(name);
+    let result = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -233,7 +252,8 @@ fn save_settings(app: &AppHandle, settings: &Map<String, Value>) -> Result<(), S
     }
     let data = serde_json::to_string_pretty(settings)
         .map_err(|error| format!("Failed to serialize settings: {error}"))?;
-    fs::write(path, data).map_err(|error| format!("Failed to save settings: {error}"))
+    write_replacing(&path, data.as_bytes())
+        .map_err(|error| format!("Failed to save settings: {error}"))
 }
 
 fn current_window_state(window: &WebviewWindow) -> Result<WindowState, String> {
@@ -461,7 +481,9 @@ fn read_clipboard_image_windows_fallback() -> Option<String> {
     None
 }
 
-#[tauri::command]
+// The image commands are `async` so they run off the main thread. Decoding a 4K
+// PNG there froze the window for as long as it took.
+#[tauri::command(async)]
 fn read_clipboard_image() -> Option<String> {
     Clipboard::new()
         .ok()
@@ -476,7 +498,7 @@ fn read_clipboard_image() -> Option<String> {
 /// the app has no network egress (the CSP has no `connect-src` beyond 'self'),
 /// so there is nowhere for a read to go. Contrast `save_file`, which writes and
 /// therefore validates.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_image_file(file_path: String) -> Option<String> {
     let bytes = fs::read(file_path).ok()?;
     let decoded = ImageReader::new(Cursor::new(bytes))
@@ -487,7 +509,7 @@ fn read_image_file(file_path: String) -> Option<String> {
     data_url_from_decoded_image(decoded)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_clipboard_image(data_url: String) -> bool {
     let Ok(bytes) = decode_data_url(&data_url) else {
         return false;
@@ -518,7 +540,7 @@ fn write_clipboard_image(data_url: String) -> bool {
         .is_ok()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_file(file_path: String, data_url: String) -> bool {
     let Ok(bytes) = decode_data_url(&data_url) else {
         return false;
@@ -538,7 +560,7 @@ fn save_file(file_path: String, data_url: String) -> bool {
             return false;
         }
     }
-    fs::write(path, bytes).is_ok()
+    write_replacing(&path, &bytes).is_ok()
 }
 
 /// Create the save folder if it is missing. The path is whatever the folder
@@ -569,14 +591,21 @@ fn get_settings(app: AppHandle) -> Value {
     Value::Object(load_settings(&app))
 }
 
-#[tauri::command]
-fn set_settings(app: AppHandle, data: Value) -> bool {
-    let mut settings = load_settings(&app);
-    if let Some(data) = data.as_object() {
-        for (key, value) in data {
+/// The page loads the settings once and sends all of them back on every change, so
+/// its `window` is the one from startup. Only `save_window_shape` may write that
+/// key, or the next toggle would undo a shape the user has just saved.
+fn merge_settings(settings: &mut Map<String, Value>, data: &Value) {
+    for (key, value) in data.as_object().into_iter().flatten() {
+        if key != "window" {
             settings.insert(key.clone(), value.clone());
         }
     }
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, data: Value) -> bool {
+    let mut settings = load_settings(&app);
+    merge_settings(&mut settings, &data);
     save_settings(&app, &settings).is_ok()
 }
 
@@ -605,6 +634,58 @@ fn save_window_shape(app: AppHandle, window: WebviewWindow) -> Result<WindowBoun
 #[tauri::command]
 fn set_window_square_corners(window: WebviewWindow, square: bool) -> Result<(), String> {
     set_square_window_corners(&window, square)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // One copy only. Two would share `%APPDATA%\com.slaur.screenshot-annotator`'s
+    // settings.json (every setter is a read-modify-write, so the loser's edits
+    // vanish) and the same WebView2 profile, where the second process gets no
+    // webview at all and lingers windowless. A second launch is treated as
+    // "bring the annotator to me", which is the only thing double-clicking it
+    // twice can mean. The callback NEVER builds a window — doing that inside the
+    // single-instance handler deadlocks the app (see the fleet note on it).
+    //
+    // The escape hatch exists so a verification instance can run over CDP beside
+    // the user's copy (set WEBVIEW2_USER_DATA_FOLDER too, or WebView2 refuses it).
+    let mut builder = tauri::Builder::default();
+    if std::env::var("SCREENSHOT_ANNOTATOR_MULTI").is_err() {
+        // Registered first, so it settles before any other plugin does work.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let settings = load_settings(app.handle());
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = set_square_window_corners(&window, square_app_corners(&settings));
+                if let Some(bounds) = saved_window_state(&settings) {
+                    let _ = set_window_bounds(&window, &bounds);
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ensure_folder,
+            get_default_save_folder,
+            get_settings,
+            read_clipboard_image,
+            read_image_file,
+            save_file,
+            save_window_shape,
+            set_settings,
+            set_window_square_corners,
+            write_clipboard_image
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }
 
 #[cfg(test)]
@@ -752,57 +833,34 @@ mod tests {
         let bytes = decode_data_url(url).expect("valid png must decode");
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
-}
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    // One copy only. Two would share `%APPDATA%\com.slaur.screenshot-annotator`'s
-    // settings.json (every setter is a read-modify-write, so the loser's edits
-    // vanish) and the same WebView2 profile, where the second process gets no
-    // webview at all and lingers windowless. A second launch is treated as
-    // "bring the annotator to me", which is the only thing double-clicking it
-    // twice can mean. The callback NEVER builds a window — doing that inside the
-    // single-instance handler deadlocks the app (see the fleet note on it).
-    //
-    // The escape hatch exists so a verification instance can run over CDP beside
-    // the user's copy (set WEBVIEW2_USER_DATA_FOLDER too, or WebView2 refuses it).
-    let mut builder = tauri::Builder::default();
-    if std::env::var("SCREENSHOT_ANNOTATOR_MULTI").is_err() {
-        // Registered first, so it settles before any other plugin does work.
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }));
+    #[test]
+    fn a_settings_change_keeps_the_saved_window_shape() {
+        let mut settings = serde_json::json!({ "window": { "x": 900 }, "strokeWidth": 6 })
+            .as_object()
+            .cloned()
+            .unwrap();
+        let from_page = serde_json::json!({ "window": { "x": 10 }, "strokeWidth": 2 });
+        merge_settings(&mut settings, &from_page);
+        assert_eq!(settings["window"]["x"], 900);
+        assert_eq!(settings["strokeWidth"], 2);
     }
 
-    builder
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            let settings = load_settings(app.handle());
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = set_square_window_corners(&window, square_app_corners(&settings));
-                if let Some(bounds) = saved_window_state(&settings) {
-                    let _ = set_window_bounds(&window, &bounds);
-                }
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            ensure_folder,
-            get_default_save_folder,
-            get_settings,
-            read_clipboard_image,
-            read_image_file,
-            save_file,
-            save_window_shape,
-            set_settings,
-            set_window_square_corners,
-            write_clipboard_image
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-}
+    #[test]
+    fn replacing_a_file_leaves_only_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("annotator-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("autosave.png");
+        write_replacing(&file, b"first").unwrap();
+        write_replacing(&file, b"second").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"second");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "temp file left behind");
 
+        // A write that cannot land leaves nothing behind either.
+        let taken = dir.join("folder");
+        fs::create_dir_all(taken.join("x")).unwrap();
+        assert!(write_replacing(&taken, b"nope").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

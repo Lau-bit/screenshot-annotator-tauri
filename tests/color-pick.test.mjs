@@ -208,6 +208,21 @@ describe('panel lifetime', () => {
     assert.deepEqual(r, { gained: 264, display: 'none', fits: true });
   });
 
+  test('a second click on the Color button closes it and restores the previous tool', async () => {
+    await load();
+    const r = await cdp.eval(`
+      const pick = document.querySelector('[data-tool="pick"]');
+      const snap = () => [state.tool, pickPanel.hidden, document.body.classList.contains('picking'),
+        [...document.querySelectorAll('.tool-btn.active')].map((b) => b.dataset.tool).join()];
+      document.querySelector('[data-tool="circle"]').click();
+      const seen = [];
+      for (let i = 0; i < 4; i++) { pick.click(); seen.push(snap()); }
+      return seen;`);
+    const open = ['pick', false, true, 'pick'];
+    const closed = ['circle', true, false, 'circle'];
+    assert.deepEqual(r, [open, closed, open, closed]);
+  });
+
   test('clearing the workspace drops the selection and its marker', async () => {
     await load();
     await drag([200, 150]);
@@ -282,6 +297,21 @@ describe('panel lifetime', () => {
   test('no page errors were raised by any of this', async () => {
     assert.deepEqual(cdp.logs.filter((l) => l.startsWith('EXCEPTION')), []);
   });
+});
+
+test('a second click on the custom color square closes its popup', async () => {
+  const at = await cdp.eval(`
+    const r = colorPickerInput.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];`);
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    await cdp.mouse('mousePressed', ...at);
+    await cdp.mouse('mouseReleased', ...at);
+    seen.push(await cdp.eval(`
+      await new Promise((r) => setTimeout(r, 200));
+      return colorPickerInput.matches(':open');`));
+  }
+  assert.deepEqual(seen, [true, false, true, false]);
 });
 
 // Set PICK_SHOT=<path prefix> to also write PNGs of the panel for a look.

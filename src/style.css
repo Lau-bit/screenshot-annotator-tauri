@@ -1,25 +1,46 @@
 :root {
-  --bg: #1e1e1e;
-  --panel: #252526;
-  --panel2: #1a1a1a;
-  --border: #2d2d2d;
-  --text: #d4d4d4;
-  --text-muted: #888;
-  --accent: #0077ff;
+  color-scheme: dark; /* native sliders, dropdown lists and the color popup */
+  --bg: #1b1b1e;
+  --panel: #232327;
+  --panel2: #1b1b1e;
+  --border: #35353b;
+  --text: #f0f0f3;
+  --text-muted: #b9b9c3;
+  --control: #2c2c31;
+  --control-hover: #38383f;
+  --control-border: #45454d;
+  --control-border-hover: #64646e;
+  --accent: #2b8aff;
+  --accent-text: #7dbaff;
+  --accent-soft: rgba(43, 138, 255, 0.2);
+  --accent-fill: #0b66d8; /* under white text */
+  --main-tool: #ffb340;
+  --main-tool-text: #ffc870;
+  --main-tool-soft: rgba(255, 179, 64, 0.13);
+  --main-tool-border: rgba(255, 179, 64, 0.5);
   --measure: #00e0ff;
-  --tab-h: 30px;
-  --toolbar-h: 36px;
-  --bottom-h: 30px;
-  --folder-h: 26px;
+  --radius: 5px;
+  --tab-h: 32px;
+  --toolbar-h: 40px;
+  --bottom-h: 38px;
+  --folder-h: 30px;
   --titlebar-h: 30px;
-  --titlebar-bg: #181818;
-  --titlebar-text: #cccccc;
+  --titlebar-bg: #161618;
+  --titlebar-text: #e4e4e8;
   --titlebar-hover: rgba(255, 255, 255, 0.08);
   --titlebar-active: rgba(255, 255, 255, 0.14);
-  --titlebar-close: #e5484d;
+  --titlebar-close: #d93a40;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Form controls do not inherit the page font by themselves. */
+button, select, input { font-family: inherit; }
+
+:is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+}
 
 html, body {
   width: 100%; height: 100%;
@@ -83,7 +104,7 @@ html, body {
 }
 
 /* An inactive window reads dimmer, like the native caption it replaces. */
-body.window-inactive .titlebar-title { color: #777; }
+body.window-inactive .titlebar-title { color: #9a9aa4; }
 body.window-inactive .titlebar-mark { opacity: 0.5; }
 
 .titlebar-controls {
@@ -118,7 +139,7 @@ body.window-inactive .titlebar-mark { opacity: 0.5; }
   background: var(--titlebar-close);
   color: #fff;
 }
-body.window-inactive .titlebar-button { color: #777; }
+body.window-inactive .titlebar-button { color: #9a9aa4; }
 body.window-inactive .titlebar-button:hover { color: var(--titlebar-text); }
 body.window-inactive .titlebar-button.danger:hover { color: #fff; }
 
@@ -177,27 +198,34 @@ body.window-maximized .resize-grips { display: none; }
   font-size: 12px;
   transition: background 0.1s;
 }
-.tab:hover { background: #2a2a2a; }
+.tab:hover { background: var(--control); color: var(--text); }
 .tab.active {
   background: var(--bg);
   color: var(--text);
-  border-bottom: 2px solid var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .tab.unavailable {
-  color: #4f4f4f;
+  color: #8c8c96;
 }
 .tab.unavailable:hover {
   background: var(--panel);
-  color: #666;
+  color: #8c8c96;
 }
 
 .tab-close {
-  opacity: 0.35;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  margin-right: -4px;
+  border-radius: 4px;
+  color: var(--text-muted);
   font-size: 14px;
+  font-weight: 400;
   line-height: 1;
-  padding: 0 2px;
 }
-.tab-close:hover { opacity: 1; color: #ff6666; }
+.tab-close:hover { background: rgba(255, 110, 110, 0.18); color: #ff8f8f; }
 
 .tab-spacer {
   flex: 1 1 auto;
@@ -220,7 +248,7 @@ body.window-maximized .resize-grips { display: none; }
 }
 #btn-clear-workspace:hover {
   color: var(--text);
-  background: #2a2a2a;
+  background: var(--control);
 }
 
 #btn-settings {
@@ -240,21 +268,21 @@ body.window-maximized .resize-grips { display: none; }
 #btn-settings:hover,
 #btn-settings.active {
   color: var(--text);
-  background: #2a2a2a;
+  background: var(--control);
 }
 
 #settings-menu {
   position: fixed;
   top: calc(var(--titlebar-h) + var(--tab-h) + 6px);
   right: 8px;
-  width: 260px;
+  width: 280px;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   display: none;
   flex-direction: column;
-  padding: 6px 0;
+  padding: 6px;
   z-index: 80;
 }
 #settings-menu.open {
@@ -266,7 +294,7 @@ body.window-maximized .resize-grips { display: none; }
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
-  padding: 4px 10px 5px;
+  padding: 8px 8px 4px;
   text-transform: uppercase;
 }
 
@@ -274,28 +302,30 @@ body.window-maximized .resize-grips { display: none; }
   width: 100%;
   background: none;
   border: none;
-  color: var(--text-muted);
+  border-radius: var(--radius);
+  color: var(--text);
   cursor: pointer;
   font: inherit;
-  padding: 6px 10px;
+  padding: 6px 8px;
   text-align: left;
 }
 .settings-action:hover {
   color: var(--text);
-  background: #2a2a2a;
+  background: var(--control);
 }
 
 .settings-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--text-muted);
+  border-radius: var(--radius);
+  color: var(--text);
   cursor: pointer;
-  padding: 6px 10px;
+  padding: 6px 8px;
 }
 .settings-option:hover {
   color: var(--text);
-  background: #2a2a2a;
+  background: var(--control);
 }
 .settings-option input {
   width: 14px;
@@ -328,42 +358,80 @@ body.window-maximized .resize-grips { display: none; }
 }
 
 .tool-btn {
-  background: none;
-  border: 1px solid #3a3a3a;
-  color: #888;
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 3px;
+  height: 26px;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 9px;
+  border-radius: var(--radius);
   cursor: pointer;
-  transition: background 0.1s, color 0.1s, border-color 0.1s;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.tool-btn:hover { border-color: #555; color: var(--text); }
+.tool-btn:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
 .tool-btn.active {
   border-color: var(--accent);
-  color: var(--text);
-  background: rgba(0, 119, 255, 0.12);
+  color: #fff;
+  background: var(--accent-soft);
+}
+
+/* Rect and Line: one joined pair in amber, solid while selected. */
+.tool-group-main { display: flex; flex-shrink: 0; margin-right: 4px; }
+.tool-btn.tool-main {
+  background: var(--main-tool-soft);
+  border-color: var(--main-tool-border);
+  color: var(--main-tool-text);
+  font-weight: 600;
+  padding: 0 10px;
+}
+.tool-group-main > * { border-radius: 0; }
+.tool-group-main > * + * { margin-left: -1px; }
+.tool-group-main > :first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.tool-group-main > :last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+/* Belongs to Line, so it is the last segment of the same amber group. */
+.tool-snap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  border: 1px solid var(--main-tool-border);
+  color: var(--main-tool-text);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.tool-snap:hover { background: var(--main-tool-soft); border-color: var(--main-tool); }
+.tool-snap input { width: 13px; height: 13px; accent-color: var(--main-tool); cursor: pointer; }
+.tool-btn.tool-main:hover { background: rgba(255, 179, 64, 0.24); border-color: var(--main-tool); }
+.tool-btn.tool-main.active {
+  background: var(--main-tool);
+  border-color: var(--main-tool);
+  color: #221500;
 }
 
 .toolbar-divider {
   width: 1px;
   height: 20px;
   background: var(--border);
-  margin: 0 6px;
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
 .color-swatch {
   width: 20px;
   height: 20px;
-  border: 2px solid #444;
-  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
-  transition: border-color 0.1s, transform 0.1s;
+  transition: box-shadow 0.12s, transform 0.12s;
 }
-.color-swatch:hover { transform: scale(1.15); }
-.color-swatch.active { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
+.color-swatch:hover { transform: scale(1.1); }
+/* A gap in the bar color keeps the ring visible around the white swatch too. */
+.color-swatch.active,
+#btn-custom-color.active { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px #fff; }
 
 .custom-color-wrapper {
   position: relative;
@@ -387,29 +455,33 @@ body.window-maximized .resize-grips { display: none; }
 #btn-custom-color {
   width: 20px;
   height: 20px;
-  border: 2px solid #444;
-  border-radius: 3px;
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 0;
+  border-radius: var(--radius);
+  font-size: 0; /* the glyph is only a text fallback; ::before shows the color */
   padding: 0;
-  background: #2a2a2a;
+  background: conic-gradient(#ff4d4d, #ffd23f, #3ddc6b, #33c9ff, #7a5cff, #ff4dc4, #ff4d4d);
   color: #ff0000;
-  transition: border-color 0.1s;
   pointer-events: none;
   position: relative;
   z-index: 1;
 }
-#btn-custom-color:hover { border-color: #888; }
-#btn-custom-color.active { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
+/* The current drawing color, inside a rainbow rim that says "any color". */
+#btn-custom-color::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--panel);
+  border-radius: 3px;
+  background: currentColor;
+}
+.custom-color-wrapper { transition: transform 0.12s; }
+.custom-color-wrapper:hover { transform: scale(1.1); }
+#color-picker-input:focus-visible + #btn-custom-color { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 /* ── Image bar ────────────────────────────────────────────────────────── */
 
 #image-bar {
-  height: 28px;
+  height: 34px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -426,6 +498,7 @@ body.window-maximized .resize-grips { display: none; }
 }
 
 .ibar-val {
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   font-size: 11px;
   min-width: 26px;
@@ -434,7 +507,7 @@ body.window-maximized .resize-grips { display: none; }
 }
 
 .ibar-rot {
-  color: var(--accent);
+  color: var(--accent-text);
   min-width: 34px;
 }
 
@@ -447,25 +520,27 @@ input[type="range"] {
 }
 
 .ibar-btn {
-  background: none;
-  border: 1px solid #3a3a3a;
-  color: #888;
+  height: 22px;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  color: var(--text);
   font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 3px;
+  padding: 0 8px;
+  border-radius: var(--radius);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.1s, color 0.1s, border-color 0.1s;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.ibar-btn:hover { border-color: #555; color: var(--text); }
-.ibar-reset { padding: 2px 5px; }
+.ibar-btn:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
+.ibar-reset { padding: 0 5px; }
+.ibar-reset + .ibar-label { margin-left: 8px; }
+.ibar-spacer { flex: 1 1 0; }
 
 .ibar-hint {
-  color: #3a3a3a;
-  font-size: 10px;
-  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 11px;
   flex-shrink: 0;
-  user-select: none;
 }
 
 /* ── Canvas area ──────────────────────────────────────────────────────── */
@@ -473,7 +548,7 @@ input[type="range"] {
 #canvas-area {
   flex: 1;
   overflow: hidden;
-  background: #141414;
+  background: #121214;
   position: relative;
   display: flex;
   min-height: 0;
@@ -484,16 +559,19 @@ input[type="range"] {
   min-width: 0;
   position: relative;
   overflow: hidden;
-  background: #141414;
+  background: #121214;
   outline: 1px solid transparent;
   outline-offset: -1px;
 }
+
+.editor-pane.empty { cursor: crosshair; }
 
 .editor-pane + .editor-pane {
   border-left: 1px solid var(--border);
 }
 
-.editor-pane.focused {
+/* Which pane is focused only matters while there are two of them. */
+#canvas-area:has(#editor-right:not([hidden])) .editor-pane.focused {
   outline-color: var(--accent);
 }
 
@@ -506,8 +584,19 @@ input[type="range"] {
   color: var(--text-muted);
   pointer-events: none;
 }
-.empty-hint p { font-size: 15px; margin-bottom: 4px; }
-.empty-hint .hint-sub { font-size: 12px; opacity: 0.5; }
+.empty-hint p { font-size: 15px; margin-bottom: 8px; }
+.empty-hint .hint-sub { font-size: 12px; }
+kbd {
+  display: inline-block;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+}
 
 .canvas-wrapper {
   position: absolute;
@@ -541,6 +630,13 @@ input[type="range"] {
   position: absolute;
   top: 0; left: 0;
   box-sizing: border-box;
+  /* Lives inside the zoomed image, so undo the zoom: otherwise the handles are
+     huge on a small picture and too small to grab on a 4K one. --w and --h are
+     the frame in image pixels. */
+  width: calc(var(--w, 0px) / var(--inv-zoom, 1));
+  height: calc(var(--h, 0px) / var(--inv-zoom, 1));
+  transform: scale(var(--inv-zoom, 1));
+  transform-origin: 0 0;
   border: 2px dashed rgba(255, 255, 255, 0.55);
   display: none;
   pointer-events: none;
@@ -627,39 +723,46 @@ input[type="range"] {
 }
 
 #bottom-bar button {
-  background: none;
-  border: 1px solid #3a3a3a;
-  color: #aaa;
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 3px;
+  height: 26px;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 11px;
+  border-radius: var(--radius);
   cursor: pointer;
-  transition: background 0.1s, color 0.1s, border-color 0.1s;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-#bottom-bar button:hover { border-color: #666; color: var(--text); background: #2a2a2a; }
+#bottom-bar button:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
+.bottom-label { color: var(--text-muted); font-size: 11px; margin-left: 4px; white-space: nowrap; }
 
-#btn-copy-image {
-  border-color: #005acc !important;
-  color: #5aabff !important;
+/* The one primary action in the window. */
+#bottom-bar #btn-copy-image {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: #fff;
+  font-weight: 600;
 }
-#btn-copy-image:hover { background: rgba(0, 90, 204, 0.2) !important; }
+#bottom-bar #btn-copy-image:hover { background: #1a74e6; border-color: #1a74e6; }
 
 #btn-toggle-split.active {
   border-color: var(--accent);
-  color: var(--text);
-  background: rgba(0, 119, 255, 0.12);
+  color: #fff;
+  background: var(--accent-soft);
 }
 
 #text-size-select,
 #stroke-width-select {
-  background: #2a2a2a;
-  border: 1px solid #3a3a3a;
-  color: #aaa;
-  font-size: 11px;
-  padding: 2px 4px;
-  border-radius: 3px;
+  height: 26px;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 2px;
+  border-radius: var(--radius);
   cursor: pointer;
-  height: 22px;
+  flex-shrink: 0;
 }
 
 /* Auto-crop toggle + its state lamp. Three states, because "on" and "will act
@@ -669,7 +772,7 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 0 8px;
 }
 
 .led {
@@ -713,12 +816,12 @@ input[type="range"] {
   box-shadow: inset 0 0 0 1px #3d3008, 0 0 4px rgba(214, 176, 51, 0.5);
 }
 /* Neutral button chrome here — the amber lamp is the whole signal. */
-#bottom-bar button.autocrop-toggle.state-armed { color: #ccc; }
+#bottom-bar button.autocrop-toggle.state-armed { color: var(--text); }
 
 /* Off. */
-.autocrop-toggle.state-off .led { background: #333; }
-#bottom-bar button.autocrop-toggle.state-off { color: #777; }
-.autocrop-toggle.state-off .autocrop-state { background: #3a2222; color: #e08a8a; }
+.autocrop-toggle.state-off .led { background: #55555e; }
+#bottom-bar button.autocrop-toggle.state-off { color: var(--text-muted); }
+.autocrop-toggle.state-off .autocrop-state { background: #452528; color: #ffa3a3; }
 
 /* On the pane itself: a green inset frame + badge while the next copy will be
    cropped to what is on screen. Pointer-transparent so it never eats a stroke. */
@@ -732,7 +835,7 @@ input[type="range"] {
 }
 /* Plain, un-highlighted note left of the toggle while a copy will crop. */
 .autocrop-note {
-  color: #888;
+  color: var(--text-muted);
   font-size: 11px;
   margin-right: 4px;
   white-space: nowrap;
@@ -747,20 +850,10 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: #2a2a2a;
-  border: 1px solid #3a3a3a;
-  color: #aaa;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 3px;
-  cursor: pointer;
-  height: 22px;
 }
-.scale-trigger:hover { border-color: #666; }
-
 .scale-caret {
   font-size: 9px;
-  color: #888;
+  color: var(--text-muted);
   transition: transform 0.1s;
 }
 .scale-dropdown.open .scale-caret { transform: rotate(180deg); }
@@ -773,25 +866,25 @@ input[type="range"] {
   margin: 0;
   padding: 4px;
   list-style: none;
-  background: #2a2a2a;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.4);
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.4);
   display: none;
   z-index: 50;
 }
 .scale-dropdown.open .scale-menu { display: block; }
 
 .scale-option {
-  font-size: 11px;
-  color: #aaa;
+  font-size: 12px;
+  color: var(--text);
   padding: 4px 8px;
   border-radius: 3px;
   cursor: pointer;
   white-space: nowrap;
 }
-.scale-option:hover { background: #3a3a3a; color: var(--text); }
-.scale-option.selected { color: #5aabff; }
+.scale-option:hover { background: var(--control-hover); }
+.scale-option.selected { color: var(--accent-text); font-weight: 600; }
 
 #folder-bar {
   height: var(--folder-h);
@@ -815,32 +908,34 @@ input[type="range"] {
 
 #btn-pick-folder,
 #btn-open-folder {
-  background: none;
-  border: 1px solid #3a3a3a;
-  color: #888;
+  height: 22px;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  color: var(--text);
   font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 3px;
+  padding: 0 9px;
+  border-radius: var(--radius);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.1s, color 0.1s, border-color 0.1s;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 #btn-pick-folder:hover,
-#btn-open-folder:hover { border-color: #666; color: var(--text); background: #2a2a2a; }
+#btn-open-folder:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
 
 /* ── Toast ────────────────────────────────────────────────────────────── */
 
 #toast {
   position: fixed;
-  bottom: 68px;
+  bottom: 80px;
   left: 50%;
   transform: translateX(-50%) translateY(8px);
-  background: rgba(40, 40, 40, 0.95);
-  border: 1px solid #444;
+  background: rgba(44, 44, 49, 0.97);
+  border: 1px solid var(--control-border-hover);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   color: var(--text);
   font-size: 12px;
   padding: 6px 16px;
-  border-radius: 4px;
+  border-radius: 7px;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s, transform 0.18s;
@@ -898,7 +993,7 @@ input[type="range"] {
   color: var(--text);
   font-size: 13px;
   line-height: 1;
-  padding: 2px 6px;
+  padding: 0 6px;
 }
 #btn-measure-scope:hover { background: rgba(0, 224, 255, 0.14); }
 #btn-measure-scope.active { background: rgba(0, 224, 255, 0.18); }
@@ -993,9 +1088,9 @@ input[type="range"] {
 
 /* Dim the axis you are not currently editing so the active one reads clearly. */
 .m-ref.axis-h .m-mark-v,
+.m-ref.axis-v .m-mark-h { opacity: 0.4; }
 .m-ref.axis-h .m-label-v,
-.m-ref.axis-v .m-mark-h,
-.m-ref.axis-v .m-label-h { opacity: 0.4; }
+.m-ref.axis-v .m-label-h { opacity: 0.75; }
 
 /* ── Color tool ───────────────────────────────────────────────────────── */
 
@@ -1030,7 +1125,7 @@ body.picking .crop-handle { visibility: hidden; }
   border-left: 1px solid var(--border);
   padding: 10px;
   scrollbar-width: thin;
-  scrollbar-color: #444 transparent;
+  scrollbar-color: #5a5a64 transparent;
 }
 #pick-panel[hidden] { display: none; }
 
@@ -1045,7 +1140,7 @@ body.picking .crop-handle { visibility: hidden; }
 .pick-section { margin: 14px 0 4px; }
 
 .icon { width: 12px; height: 12px; flex-shrink: 0; }
-.tool-btn-icon { display: flex; align-items: center; padding: 3px 7px; }
+.tool-btn-icon { display: flex; align-items: center; padding: 0 7px; }
 .tool-btn-icon .icon { width: 15px; height: 15px; }
 
 /* The pipette marks everything in the panel that copies when clicked. */
@@ -1053,18 +1148,18 @@ body.picking .crop-handle { visibility: hidden; }
   display: flex;
   align-items: center;
   gap: 5px;
-  background: none;
-  border: 1px solid #3a3a3a;
-  border-radius: 3px;
-  color: #aaa;
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  color: var(--text);
   cursor: pointer;
   font: inherit;
   font-size: 11px;
   padding: 2px 7px;
 }
-.pick-copy:hover { border-color: #666; color: var(--text); background: #2a2a2a; }
+.pick-copy:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
 .pick-row .icon,
-.pick-color .icon { color: #777; }
+.pick-color .icon { color: #9a9aa4; }
 .pick-row .icon { margin-left: auto; }
 .pick-row:hover .icon,
 .pick-color:hover .icon { color: var(--text); }
@@ -1074,8 +1169,8 @@ body.picking .crop-handle { visibility: hidden; }
 
 .pick-swatch {
   display: block;
-  border: 1px solid #555;
-  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
   flex-shrink: 0;
 }
 
@@ -1084,13 +1179,13 @@ body.picking .crop-handle { visibility: hidden; }
   gap: 10px;
   padding-bottom: 10px;
   margin-bottom: 10px;
-  border-bottom: 1px solid #3a3a3a;
+  border-bottom: 1px solid var(--border);
 }
 #pick-loupe {
   width: 99px;
   height: 99px;
   flex-shrink: 0;
-  background: #141414;
+  background: #121214;
   border-radius: 3px;
   image-rendering: pixelated;
 }
@@ -1120,7 +1215,7 @@ body.picking .crop-handle { visibility: hidden; }
 }
 .pick-row { gap: 6px; }
 .pick-row:hover,
-.pick-color:hover { background: #333; }
+.pick-color:hover { background: var(--control-hover); }
 
 .pick-channel { margin-bottom: 8px; }
 .pick-channel-head { display: flex; justify-content: space-between; margin-bottom: 3px; }
@@ -1135,3 +1230,34 @@ body.picking .crop-handle { visibility: hidden; }
 .pick-color { padding: 3px 4px; }
 .pick-color .pick-swatch { width: 26px; height: 26px; }
 .pick-share { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* ── Narrow windows ───────────────────────────────────────────────────── */
+
+/* The window goes down to 600px. Without this, both tool rows ran past its right
+   edge there and hid the last colors, Split and Measure. */
+@media (max-width: 880px) {
+  .wide-only { display: none; }
+}
+@media (max-width: 764px) {
+  #toolbar { gap: 3px; padding: 0 6px; }
+  #toolbar .toolbar-divider { margin: 0 3px; }
+  .tool-btn { padding: 0 5px; }
+  .tool-btn.tool-main { padding: 0 8px; }
+  .tool-group-main { margin-right: 2px; }
+  .color-swatch,
+  .custom-color-wrapper,
+  #color-picker-input,
+  #btn-custom-color { width: 17px; height: 17px; }
+  #bottom-bar button { padding: 0 9px; }
+  #image-bar { gap: 5px; }
+  #image-bar .toolbar-divider { margin: 0 2px; }
+  #image-bar input[type="range"] { width: 64px; }
+}
+@media (max-width: 660px) {
+  .tool-snap-text { display: none; }
+  #toolbar { gap: 2px; }
+  .color-swatch,
+  .custom-color-wrapper,
+  #color-picker-input,
+  #btn-custom-color { width: 16px; height: 16px; }
+}

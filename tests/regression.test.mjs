@@ -26,8 +26,12 @@ after(async () => {
 });
 
 // Load a fresh image of the given size as the only version.
+// Autosave is off unless a test turns it on, so its writes cannot be mistaken for
+// the ones under test.
 const reset = (w, h, color = '#3366cc') => cdp.eval(`
   clearWorkspace(false);
+  await autosaveQueue;
+  appSettings.autoSaveEnabled = false;
   window.__mock.reset();
   window.__mock.clipboardImage = (() => { ${makeImageJS(w, h, color)} })();
   state.saveFolder = 'C:/mock/saved';
@@ -536,6 +540,215 @@ describe('line thickness', () => {
   });
 });
 
+describe('snap lines', () => {
+  // Drag a line with real mouse input, then report the box its ink covers.
+  const drawLine = async (snap, [ax, ay], [bx, by], { width = 1, rotation = 0 } = {}) => {
+    await reset(400, 300);
+    const box = await cdp.eval(`
+      document.querySelector('[data-tool="line"]').click();
+      strokeWidthSelect.value = '${width}';
+      strokeWidthSelect.dispatchEvent(new Event('change'));
+      if (snapLinesInput.checked !== ${snap}) snapLinesInput.click();
+      const ed = editors[0];
+      ed.ctx.clearRect(0, 0, 9999, 9999);
+      state.versions[ed.versionIndex].rotation = ${rotation};
+      applyTransform(ed);
+      const r = ed.pane.getBoundingClientRect();
+      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };`);
+    await cdp.mouse('mousePressed', box.cx + ax, box.cy + ay);
+    await cdp.mouse('mouseMoved', box.cx + bx, box.cy + by);
+    await cdp.mouse('mouseReleased', box.cx + bx, box.cy + by);
+    return cdp.eval(`
+      const ed = editors[0], { width: w, height: h } = ed.canvas;
+      const d = ed.ctx.getImageData(0, 0, w, h).data;
+      let x0 = w, x1 = -1, y0 = h, y1 = -1;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) {
+        const p = (i - 3) / 4, x = p % w, y = (p - x) / w;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { w: x1 - x0 + 1, h: y1 - y0 + 1, undo: activeVersion().undoStack.length };`);
+  };
+  after(() => cdp.eval(`
+    if (snapLinesInput.checked) snapLinesInput.click();
+    strokeWidthSelect.value = '6'; strokeWidthSelect.dispatchEvent(new Event('change'));
+    document.querySelector('[data-tool="rect"]').click();`));
+
+  test('a sloped drag becomes exactly horizontal or vertical', async () => {
+    const flat = await drawLine(true, [-60, -10], [60, 13]);
+    assert.equal(flat.h, 1, 'a 1 px horizontal line must cover one pixel row');
+    assert.ok(flat.w > 50);
+    assert.equal(flat.undo, 1);
+    const upright = await drawLine(true, [-10, -60], [13, 60], { width: 4 });
+    assert.equal(upright.w, 4);
+    assert.ok(upright.h > 50);
+  });
+
+  test('unticked, the line follows the cursor', async () => {
+    const free = await drawLine(false, [-60, -20], [60, 20]);
+    assert.ok(free.h > 10, `only ${free.h}px tall`);
+  });
+
+  test('on a rotated image it is level as seen on screen', async () => {
+    // Horizontal on screen is vertical in the pixels of an image turned 90 degrees.
+    const turned = await drawLine(true, [-60, -10], [60, 13], { rotation: 90 });
+    assert.equal(turned.w, 1);
+    assert.ok(turned.h > 50);
+    const slope = await cdp.eval(`
+      const ed = editors[0];
+      state.versions[ed.versionIndex].rotation = 30;
+      const [x1, y1, x2, y2] = snapLine(ed, 10, 10, 110, -40);
+      return Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;`);
+    assert.ok(Math.abs(slope + 30) < 1e-9, `image-space angle ${slope}`);
+  });
+
+  test('the tickbox survives a restart and is off by default', async () => {
+    const r = await cdp.eval(`
+      if (!snapLinesInput.checked) snapLinesInput.click();
+      await new Promise((r) => setTimeout(r, 0));
+      window.__mock.settings = JSON.parse(JSON.stringify(window.__mock.callsTo('set_settings').at(-1).args.data));
+      snapLinesInput.checked = false; appSettings = defaultAppSettings();
+      await loadAppSettings();
+      const restored = [appSettings.snapLines, snapLinesInput.checked];
+      window.__mock.settings = {};
+      await loadAppSettings();
+      return { restored, fresh: [appSettings.snapLines, snapLinesInput.checked] };`);
+    assert.deepEqual(r, { restored: [true, true], fresh: [false, false] });
+  });
+});
+
+describe('drawing on an empty pane', () => {
+  // Empty workspace with the given tool. Returns the pane's box.
+  const empty = (tool = 'rect', settings = {}) => cdp.eval(`
+    clearWorkspace(false);
+    await autosaveQueue;
+    window.__mock.reset();
+    state.saveFolder = 'C:/mock/saved';
+    appSettings = normalizeAppSettings({ autoSaveFolder: 'C:/mock/auto', ...${JSON.stringify(settings)} });
+    document.querySelector('[data-tool="${tool}"]').click();
+    document.querySelector('.color-swatch[title="Orange"]').click();
+    const r = editors[0].pane.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };`);
+  const drag = async (...points) => {
+    await cdp.mouse('mousePressed', ...points[0]);
+    for (const p of points.slice(1)) await cdp.mouse('mouseMoved', ...p);
+    await cdp.mouse('mouseReleased', ...points.at(-1));
+  };
+  const settle = () => cdp.eval('await new Promise((r) => setTimeout(r, 350)); await autosaveQueue;');
+  const saves = () => cdp.eval(`return window.__mock.callsTo('save_file').map((c) => c.args.filePath);`);
+
+  after(() => cdp.eval(`clearWorkspace(false); appSettings = defaultAppSettings(); applyAppSettingsInputs();
+    document.querySelector('[data-tool="rect"]').click();`));
+
+  test('a drag starts a canvas, draws where the cursor went and is autosaved', async () => {
+    const p = await empty();
+    await drag([p.x + 100, p.y + 80], [p.x + 200, p.y + 100], [p.x + 300, p.y + 180]);
+    await settle();
+    const r = await cdp.eval(`
+      const ed = editors[0], v = activeVersion();
+      const ink = (d, x, y) => d.data[(y * d.width + x) * 4 + 3] > 200;
+      const [path, url] = Object.entries(window.__mock.files)[0];
+      const img = new Image(); img.src = url; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+      return { versions: state.versions.length, size: [ed.canvas.width, ed.canvas.height], undo: v.undoStack.length,
+               corners: [ink(v.annotationData, 100, 80), ink(v.annotationData, 300, 180), ink(v.annotationData, 200, 130)],
+               path, files: Object.keys(window.__mock.files).length, saved: [img.width, img.height],
+               stroke: [...x.getImageData(200, 80, 1, 1).data], paper: [...x.getImageData(5, 5, 1, 1).data],
+               pane: getComputedStyle(ed.pane).backgroundColor, toast: toast.textContent };`);
+    assert.equal(r.versions, 1);
+    assert.deepEqual(r.size, [p.w, p.h]);
+    assert.equal(r.undo, 1);
+    assert.deepEqual(r.corners, [true, true, false]);
+    assert.match(r.path, /^C:\/mock\/auto\/autosave_\d{8}_\d{6}_1\.png$/);
+    assert.equal(r.files, 1);
+    assert.deepEqual(r.saved, r.size);
+    assert.deepEqual(r.stroke, [255, 149, 0, 255]);
+    assert.equal(`rgb(${r.paper.slice(0, 3).join(', ')})`, r.pane);
+    assert.match(r.toast, /^Autosaving as autosave_/);
+  });
+
+  test('later changes, undo included, update the same file', async () => {
+    const p = await empty('line');
+    await drag([p.x + 50, p.y + 50], [p.x + 150, p.y + 50]);
+    await settle();
+    const first = await cdp.eval('return Object.values(window.__mock.files)[0];');
+    await drag([p.x + 50, p.y + 90], [p.x + 150, p.y + 90]);
+    await settle();
+    await cdp.eval('undo();');
+    await settle();
+    const paths = await saves();
+    assert.equal(paths.length, 3);
+    assert.equal(new Set(paths).size, 1);
+    assert.equal(await cdp.eval('return Object.values(window.__mock.files)[0];'), first);
+  });
+
+  test('a click alone creates nothing', async () => {
+    const p = await empty();
+    await drag([p.x + 100, p.y + 80]);
+    await cdp.mouse('mouseMoved', p.x + 200, p.y + 180, 'none');
+    await settle();
+    assert.equal(await cdp.eval('return state.versions.length;'), 0);
+    assert.deepEqual(await saves(), []);
+  });
+
+  test('a drag released outside the pane still finishes and is saved', async () => {
+    const p = await empty();
+    await drag([p.x + 100, p.y + 80], [p.x + 200, p.y + 100], [p.x + 200, p.y - 40]);
+    await settle();
+    assert.equal(await cdp.eval('return editors[0].isDrawing;'), false);
+    assert.equal((await saves()).length, 1);
+  });
+
+  test('text can be typed on an empty pane', async () => {
+    const p = await empty('text');
+    await drag([p.x + 100, p.y + 80]);
+    const r = await cdp.eval(`
+      const ed = editors[0], focused = document.activeElement === ed.textInput;
+      ed.textInput.value = 'hello';
+      ed.textInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return { focused, ink: activeVersion().annotationData.data.some((n) => n > 0) };`);
+    assert.deepEqual(r, { focused: true, ink: true });
+    await settle();
+    assert.equal((await saves()).length, 1);
+  });
+
+  test('clearing or closing right after a stroke loses nothing', async () => {
+    for (const leave of ['clearWorkspace(false)', "document.getElementById('titlebar-close').click()"]) {
+      const p = await empty();
+      await drag([p.x + 100, p.y + 80], [p.x + 300, p.y + 180]);
+      const calls = await cdp.eval(`
+        clearTimeout(autosaveTimer); activeVersion().autosaveDue = true; // the delay has not run out yet
+        window.__mock.calls = [];
+        ${leave};
+        await autosaveQueue;
+        await new Promise((r) => setTimeout(r, 20)); // the close comes right after the write
+        return window.__mock.calls.map((c) => c.cmd).filter((c) => c === 'save_file' || c === 'window:close');`);
+      assert.deepEqual(calls, leave.startsWith('clear') ? ['save_file'] : ['save_file', 'window:close']);
+    }
+  });
+
+  test('the setting turns autosave off', async () => {
+    const p = await empty('rect', { autoSaveEnabled: false });
+    await drag([p.x + 100, p.y + 80], [p.x + 300, p.y + 180]);
+    await settle();
+    assert.equal(await cdp.eval('return state.versions.length;'), 1);
+    assert.deepEqual(await saves(), []);
+  });
+
+  test('Save writes its own file and autosave leaves that one alone', async () => {
+    const p = await empty();
+    await drag([p.x + 100, p.y + 80], [p.x + 300, p.y + 180]);
+    await settle();
+    await cdp.eval('await save();');
+    await drag([p.x + 50, p.y + 40], [p.x + 90, p.y + 70]);
+    await settle();
+    const [auto1, saved, auto2, ...rest] = await saves();
+    assert.match(saved, /^C:\/mock\/saved\/screenshot_/);
+    assert.equal(auto1, auto2);
+    assert.deepEqual(rest, []);
+  });
+});
+
 describe('custom title bar', () => {
   test('the window buttons, grips and maximize glyph drive the real window', async () => {
     const r = await cdp.eval(`
@@ -595,6 +808,49 @@ describe('custom title bar', () => {
     assert.ok(r.tabsTop >= r.barH, 'tab bar overlaps the title bar');
     assert.ok(r.menuTop >= r.tabsBottom, 'settings menu opens over the tab bar');
     assert.ok(r.closed, 'pressing the title bar left the settings menu open');
+  });
+});
+
+describe('tool rows', () => {
+  test('Rect and Line sit side by side in their own color', async () => {
+    const r = await cdp.eval(`
+      const at = (t) => document.querySelector('[data-tool="' + t + '"]');
+      const [rect, line] = [at('rect').getBoundingClientRect(), at('line').getBoundingClientRect()];
+      at('draw').click();
+      await new Promise((r) => setTimeout(r, 200)); // colors transition
+      const color = (t) => getComputedStyle(at(t)).color;
+      const out = { gap: line.left - rect.right, rect: color('rect'), line: color('line'), circle: color('circle') };
+      at('rect').click();
+      return out;`);
+    assert.ok(Math.abs(r.gap) <= 2, `Line is ${r.gap}px from Rect`);
+    assert.equal(r.rect, r.line);
+    assert.notEqual(r.rect, r.circle);
+  });
+
+  // The rows used to run past the right edge below ~720px, hiding Split and Measure.
+  // Both sides of each breakpoint in style.css, plus the minimum window size.
+  for (const width of [600, 660, 661, 764, 765, 880, 881]) test(`nothing is cut off at ${width}px`, async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 400, deviceScaleFactor: 1, mobile: false });
+    try {
+      await reset(2400, 900);
+      const r = await cdp.eval(`
+        const ed = editors[0];
+        ed.zoom *= 3; ed.viewAdjusted = true; applyTransform(ed); // Auto-crop's widest state
+        await new Promise((r) => setTimeout(r, 200));
+        const cut = [];
+        for (const id of ['toolbar', 'image-bar', 'bottom-bar', 'folder-bar']) {
+          for (const el of document.getElementById(id).querySelectorAll('button, select, input')) {
+            if (el.checkVisibility() && el.getBoundingClientRect().right > innerWidth - 4) cut.push(el.id || el.title);
+          }
+        }
+        const [save, copy] = ['bottom-left', 'bottom-right'].map((id) => document.getElementById(id).getBoundingClientRect());
+        return { state: autoCropStateLabel.textContent, cut, bottomGap: copy.left - save.right };`);
+      assert.equal(r.state, 'Cropping');
+      assert.deepEqual(r.cut, []);
+      assert.ok(r.bottomGap >= 0, `bottom bar groups overlap by ${-r.bottomGap}px`);
+    } finally {
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+    }
   });
 });
 

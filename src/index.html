@@ -78,6 +78,11 @@
       <input type="checkbox" id="setting-auto-crop">
       <span>Auto-crop copy to the visible area (only when zoomed in)</span>
     </label>
+    <div class="settings-section-title">Autosave</div>
+    <label class="settings-option">
+      <input type="checkbox" id="setting-auto-save">
+      <span>Autosave drawings and edited screenshots</span>
+    </label>
     <div class="settings-section-title">Measurement</div>
     <label class="settings-option">
       <input type="checkbox" id="setting-measure-default-screenshot">
@@ -91,11 +96,18 @@
 
   <!-- Tools toolbar -->
   <div id="toolbar">
+    <!-- The two most used tools come first and carry their own color. -->
+    <div class="tool-group-main">
+      <button class="tool-btn tool-main active" data-tool="rect" title="Rectangle (non-filled)">Rect</button>
+      <button class="tool-btn tool-main" data-tool="line" title="Straight line">Line</button>
+      <label class="tool-snap" title="Snap lines to horizontal or vertical">
+        <input type="checkbox" id="snap-lines" aria-label="Snap lines to horizontal or vertical">
+        <span class="tool-snap-text">Snap</span>
+      </label>
+    </div>
     <button class="tool-btn" data-tool="draw" title="Freehand pen">Draw</button>
-    <button class="tool-btn active" data-tool="rect" title="Rectangle (non-filled)">Rect</button>
     <button class="tool-btn" data-tool="circle" title="Circle (non-filled)">Circle</button>
-    <button class="tool-btn" data-tool="line" title="Straight line">Line</button>
-    <select id="stroke-width-select" title="Line thickness (Draw, Rect, Circle, Line)">
+    <select id="stroke-width-select" title="Line thickness (Rect, Line, Draw, Circle)">
       <option value="1">1 px</option>
       <option value="2">2 px</option>
       <option value="3">3 px</option>
@@ -129,18 +141,18 @@
     <button class="color-swatch" data-color="#9b5cff" style="background:#9b5cff" title="Purple"></button>
 
     <div class="custom-color-wrapper">
-      <input type="color" id="color-picker-input" value="#ffcc00">
+      <input type="color" id="color-picker-input" value="#ff9500">
       <button id="btn-custom-color" title="Custom color">&#x25A0;</button>
     </div>
   </div>
 
   <!-- Image adjustments bar -->
   <div id="image-bar">
-    <label class="ibar-label" for="brightness-slider">B</label>
+    <label class="ibar-label" for="brightness-slider" title="Brightness">B<span class="wide-only">rightness</span></label>
     <input type="range" id="brightness-slider" min="0" max="200" value="100" step="1">
     <span id="brightness-value" class="ibar-val">100</span>
     <button class="ibar-btn ibar-reset" id="btn-reset-brightness" title="Reset brightness">↺</button>
-    <label class="ibar-label" for="contrast-slider">C</label>
+    <label class="ibar-label" for="contrast-slider" title="Contrast">C<span class="wide-only">ontrast</span></label>
     <input type="range" id="contrast-slider" min="0" max="200" value="100" step="1">
     <span id="contrast-value" class="ibar-val">100</span>
     <button class="ibar-btn ibar-reset" id="btn-reset-contrast" title="Reset contrast">↺</button>
@@ -148,8 +160,9 @@
     <button class="ibar-btn" id="btn-rotate-ccw" title="Rotate 90° counter-clockwise">↺ 90°</button>
     <button class="ibar-btn" id="btn-rotate-cw" title="Rotate 90° clockwise">↻ 90°</button>
     <button class="ibar-btn" id="btn-reset-rotation" title="Reset rotation to 0°">0°</button>
-    <span id="rotation-display" class="ibar-val ibar-rot">0°</span>
-    <span class="ibar-hint">Ctrl+drag to rotate</span>
+    <span id="rotation-display" class="ibar-val ibar-rot" title="Current rotation (Ctrl+drag on the image to rotate)">0°</span>
+    <span class="ibar-hint wide-only">Ctrl+drag to rotate</span>
+    <div class="ibar-spacer"></div>
     <button class="ibar-btn" id="btn-toggle-split" title="Toggle split view">Split</button>
     <div class="toolbar-divider"></div>
     <button class="ibar-btn" id="btn-measure" title="Toggle relative measurement layer (% of a reference region)">Measure</button>
@@ -157,10 +170,11 @@
 
   <!-- Canvas area -->
   <div id="canvas-area">
-    <div class="editor-pane focused" id="editor-left" data-editor="left">
+    <div class="editor-pane focused empty" id="editor-left" data-editor="left">
       <div id="empty-hint" class="empty-hint">
         <p>Paste a screenshot</p>
-        <p class="hint-sub">Ctrl+V</p>
+        <p class="hint-sub"><kbd>Ctrl</kbd> <kbd>V</kbd></p>
+        <p class="hint-sub">or draw here</p>
       </div>
 
       <div id="canvas-wrapper" class="canvas-wrapper">
@@ -189,10 +203,11 @@
       <div id="measure-layer" class="measure-layer"></div>
     </div>
 
-    <div class="editor-pane" id="editor-right" data-editor="right" hidden>
+    <div class="editor-pane empty" id="editor-right" data-editor="right" hidden>
       <div id="empty-hint-right" class="empty-hint">
         <p>Paste a screenshot</p>
-        <p class="hint-sub">Ctrl+V</p>
+        <p class="hint-sub"><kbd>Ctrl</kbd> <kbd>V</kbd></p>
+        <p class="hint-sub">or draw here</p>
       </div>
 
       <div id="canvas-wrapper-right" class="canvas-wrapper">
@@ -251,7 +266,7 @@
         <span>Auto-crop</span>
         <span id="auto-crop-state" class="autocrop-state">ON</span>
       </button>
-      <span style="color:#666;font-size:11px;">Copy scale:</span>
+      <span class="bottom-label wide-only">Copy scale</span>
       <div id="scale-dropdown" class="scale-dropdown">
         <button type="button" id="scale-trigger" class="scale-trigger" aria-haspopup="listbox" aria-expanded="false" title="Scale applied when copying to clipboard">
           <span id="scale-trigger-label">100%</span>

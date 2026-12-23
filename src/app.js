@@ -8,7 +8,16 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
 });
 
+// WebView2 keeps its browser shortcuts in a release build, and a reload throws
+// away every open image. Capture phase, so the text box cannot hide them.
+document.addEventListener('keydown', (e) => {
+  const key = e.key?.toLowerCase();
+  if (['f3', 'f5', 'f7'].includes(key) || (e.ctrlKey && ['r', 'p', 'f', 'g', 's'].includes(key))) e.preventDefault();
+}, true);
+
 const UNDO_LIMIT = 50;
+// Each step is a full-size picture (32 MB at 4K), so the count alone is no limit.
+const UNDO_BYTES = 768 * 1024 * 1024; // across all tabs
 const ERASE_RADIUS = 15;
 
 // Browsers refuse to back a canvas past a fixed edge/area budget (16384px per
@@ -76,7 +85,9 @@ const scaleTriggerLabel = document.getElementById('scale-trigger-label');
 const scaleMenu = document.getElementById('scale-menu');
 let copyScale = 1;
 const textSizeSelect = document.getElementById('text-size-select');
+const settingAutoSave = document.getElementById('setting-auto-save');
 const strokeWidthSelect = document.getElementById('stroke-width-select');
+const snapLinesInput = document.getElementById('snap-lines');
 const toast = document.getElementById('toast');
 const brightnessSlider = document.getElementById('brightness-slider');
 const contrastSlider = document.getElementById('contrast-slider');
@@ -142,6 +153,7 @@ function makeEditor(index, ids) {
     textClickX: 0,
     textClickY: 0,
     textDragging: false,
+    blankPress: null, // where a drag on the empty pane began
   };
   editor.baseCtx = getCtx(editor.baseCanvas);
   editor.ctx = getCtx(editor.canvas);
@@ -181,7 +193,7 @@ let appSettings = defaultAppSettings();
 let toastTimer;
 
 function defaultAppSettings() {
-  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true, strokeWidth: 6 };
+  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true, strokeWidth: 6, snapLines: false, autoSaveEnabled: true };
 }
 
 // Shape/pen line thickness, in image pixels. Only the dropdown's values are
@@ -204,14 +216,18 @@ function normalizeAppSettings(settings) {
     measureDefaultScreenshot: s.measureDefaultScreenshot !== false,
     autoCropToZoom: s.autoCropToZoom !== false,
     strokeWidth: normalizeStrokeWidth(s.strokeWidth),
+    snapLines: s.snapLines === true,
+    autoSaveEnabled: s.autoSaveEnabled !== false,
   };
 }
 
 function applyAppSettingsInputs() {
   settingSquareAppCorners.checked = appSettings.squareAppCorners;
   settingAutoCrop.checked = appSettings.autoCropToZoom;
+  settingAutoSave.checked = appSettings.autoSaveEnabled;
   updateAutoCropIndicator();
   strokeWidthSelect.value = String(appSettings.strokeWidth);
+  snapLinesInput.checked = appSettings.snapLines;
   settingMeasureDefaultScreenshot.checked = appSettings.measureDefaultScreenshot;
   settingMeasureOpacity.value = Math.round(appSettings.measureOpacity * 100);
   const scopeShot = appSettings.measureDefaultScreenshot;
@@ -285,7 +301,11 @@ titlebarMaximize.addEventListener('click', async () => {
   await window.annotatorAPI.toggleMaximizeWindow();
   syncMaximizedState();
 });
-document.getElementById('titlebar-close').addEventListener('click', () => {
+document.getElementById('titlebar-close').addEventListener('click', async () => {
+  // Let the last write finish, but not forever: the folder may be unreachable.
+  if (flushAutosave() || autosaveBusy) {
+    await Promise.race([autosaveQueue, new Promise((resolve) => setTimeout(resolve, 3000))]);
+  }
   window.annotatorAPI.closeWindow();
 });
 
@@ -338,6 +358,11 @@ async function setAutoCropToZoom(on) {
   updateAutoCropIndicator();
   await saveAppSettings();
 }
+
+settingAutoSave.addEventListener('change', () => {
+  appSettings.autoSaveEnabled = settingAutoSave.checked;
+  saveAppSettings();
+});
 
 settingAutoCrop.addEventListener('change', () => setAutoCropToZoom(settingAutoCrop.checked));
 btnAutoCrop.addEventListener('click', () => setAutoCropToZoom(!appSettings.autoCropToZoom));
@@ -417,6 +442,7 @@ function clearEditor(editor) {
   editor.isPanning = false;
   editor.isRotating = false;
   editor.textDragging = false;
+  editor.blankPress = null;
   editor.baseCanvas.width = 0;
   editor.baseCanvas.height = 0;
   editor.canvas.width = 0;
@@ -426,6 +452,7 @@ function clearEditor(editor) {
   editor.cropOverlay.classList.remove('active');
   editor.textInputWrapper.style.display = 'none';
   editor.emptyHint.style.display = '';
+  editor.pane.classList.add('empty');
   schedulePickRefresh();
 }
 
@@ -464,6 +491,15 @@ function getCanvasPos(editor, e) {
   };
 }
 
+// A mouse movement on screen, as a movement across the (maybe rotated) image.
+function imageDelta(editor, dx, dy) {
+  const rad = -(state.versions[editor.versionIndex]?.rotation || 0) * Math.PI / 180;
+  return {
+    dx: (dx * Math.cos(rad) - dy * Math.sin(rad)) / editor.zoom,
+    dy: (dx * Math.sin(rad) + dy * Math.cos(rad)) / editor.zoom,
+  };
+}
+
 function setupCtx(editor) {
   editor.ctx.strokeStyle = state.color;
   editor.ctx.fillStyle = state.color;
@@ -471,6 +507,28 @@ function setupCtx(editor) {
   editor.ctx.lineJoin = 'round';
   editor.ctx.lineCap = 'round';
   editor.ctx.globalCompositeOperation = 'source-over';
+}
+
+// Turn a dragged line into a horizontal or vertical one, whichever is closer.
+// "Horizontal" means as seen on screen, so a rotated image is snapped in its
+// rotated view. The line starts where the press was and ends level with the cursor.
+function snapLine(editor, x1, y1, x2, y2) {
+  const rotation = state.versions[editor.versionIndex]?.rotation || 0;
+  const rad = rotation * Math.PI / 180;
+  const [cos, sin] = [Math.cos(rad), Math.sin(rad)];
+  let dx = (x2 - x1) * cos - (y2 - y1) * sin;
+  let dy = (x2 - x1) * sin + (y2 - y1) * cos;
+  if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0;
+  x2 = x1 + dx * cos + dy * sin;
+  y2 = y1 - dx * sin + dy * cos;
+  if (rotation % 90 === 0) {
+    // Center it on whole pixels, or a thin line smears across two rows.
+    const offset = (editor.ctx.lineWidth % 2) / 2;
+    const align = (n) => Math.round(n - offset) + offset;
+    if (Math.abs(y2 - y1) < 1e-6) y1 = y2 = align(y1);
+    if (Math.abs(x2 - x1) < 1e-6) x1 = x2 = align(x1);
+  }
+  return [x1, y1, x2, y2];
 }
 
 function drawShapePreview(editor, x1, y1, x2, y2) {
@@ -487,6 +545,7 @@ function drawShapePreview(editor, x1, y1, x2, y2) {
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
   } else if (state.tool === 'line') {
+    if (appSettings.snapLines) [x1, y1, x2, y2] = snapLine(editor, x1, y1, x2, y2);
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
@@ -522,6 +581,20 @@ function pushUndo(editor, snapshot) {
   v.undoStack.push(snapshot);
   if (v.undoStack.length > UNDO_LIMIT) v.undoStack.shift();
   v.redoStack = [];
+  trimUndoMemory();
+}
+
+// Drop the oldest step of whichever tab holds the most history until all of it
+// fits, always leaving each tab at least its latest step.
+function trimUndoMemory() {
+  const bytes = (stack) => stack.reduce((sum, snap) => sum + snap.image.data.length, 0);
+  let total = state.versions.reduce((sum, v) => sum + bytes(v.undoStack) + bytes(v.redoStack), 0);
+  while (total > UNDO_BYTES) {
+    const trimmable = state.versions.filter((v) => v.undoStack.length > 1);
+    if (!trimmable.length) return;
+    const largest = trimmable.reduce((a, b) => (bytes(b.undoStack) > bytes(a.undoStack) ? b : a));
+    total -= largest.undoStack.shift().image.data.length;
+  }
 }
 
 // Record the pre-change state for an edit that isn't a canvas stroke
@@ -538,6 +611,9 @@ function saveEditorCanvasToVersion(editor) {
 }
 
 function saveVisibleEditorsToVersions() {
+  // Whatever comes next may put another image in the pane, so a stroke still
+  // being drawn ends here, on the image it belongs to.
+  editors.forEach((editor) => finishDrawing(editor));
   visibleEditors().forEach(saveEditorCanvasToVersion);
 }
 
@@ -716,13 +792,10 @@ function updateAutoCropIndicator() {
       : 'Auto-crop on but idle — at minimum zoom the whole image is copied (click to turn off)';
 }
 
+// The frame the image was last given, or all of it.
 function initCropFrame(editor) {
-  editor.cropFrame = {
-    x: 0,
-    y: 0,
-    w: editor.canvas.width,
-    h: editor.canvas.height,
-  };
+  editor.cropFrame = { ...(state.versions[editor.versionIndex]?.cropFrame
+    || { x: 0, y: 0, w: editor.canvas.width, h: editor.canvas.height }) };
   updateCropOverlayDOM(editor);
   editor.cropOverlay.classList.toggle('active', editor.canvas.width > 0);
 }
@@ -731,8 +804,8 @@ function updateCropOverlayDOM(editor) {
   const { x, y, w, h } = editor.cropFrame;
   editor.cropOverlay.style.left = x + 'px';
   editor.cropOverlay.style.top = y + 'px';
-  editor.cropOverlay.style.width = w + 'px';
-  editor.cropOverlay.style.height = h + 'px';
+  editor.cropOverlay.style.setProperty('--w', w + 'px');
+  editor.cropOverlay.style.setProperty('--h', h + 'px');
 }
 
 function applyBC(editor) {
@@ -772,6 +845,11 @@ function loadVersionToEditor(editor, v, { preserveView = false, fit = false } = 
   editor.canvas.height = v.annotationData.height;
   editor.ctx.putImageData(v.annotationData, 0, 0);
   editor.emptyHint.style.display = 'none';
+  editor.pane.classList.remove('empty');
+  if (!preserveView) {
+    editor.isRotating = false;
+    editor.cropDragging = null;
+  }
   applyBC(editor);
   applyTransform(editor);
   if (!preserveView || !sameSize) initCropFrame(editor);
@@ -788,23 +866,86 @@ function refreshEditorsForVersion(versionIndex, exceptEditor = null) {
   updateActiveControls();
 }
 
+function markModified(v) {
+  v.modified = true;
+  scheduleAutosave(v);
+}
+
 function markVersionChanged(editor) {
   const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
   if (!v) return;
-  v.modified = true;
+  markModified(v);
   saveEditorCanvasToVersion(editor);
   refreshEditorsForVersion(editor.versionIndex, editor);
   schedulePickRefresh();
 }
 
-function eraseAtPoint(editor, x, y) {
+// Erases from the previous point to this one: a fast swipe reports few points.
+function eraseAtPoint(editor, x, y, fromX = x, fromY = y) {
   editor.ctx.save();
   editor.ctx.globalCompositeOperation = 'destination-out';
   editor.ctx.fillStyle = 'rgba(255,255,255,1)';
   editor.ctx.beginPath();
   editor.ctx.arc(x, y, ERASE_RADIUS, 0, Math.PI * 2);
   editor.ctx.fill();
+  editor.ctx.lineWidth = ERASE_RADIUS * 2;
+  editor.ctx.beginPath();
+  editor.ctx.moveTo(fromX, fromY);
+  editor.ctx.lineTo(x, y);
+  editor.ctx.stroke();
   editor.ctx.restore();
+}
+
+/* ── Drawing on an empty pane ───────────────────────────────────────────── */
+
+const BLANK_DRAG_THRESHOLD = 4; // screen px
+
+// Give an empty pane a canvas of its own size and color, one image pixel per
+// screen pixel, so a stroke lands where the cursor is and nothing jumps.
+function startBlankCanvas(editor) {
+  const w = Math.round(editor.pane.clientWidth * devicePixelRatio);
+  const h = Math.round(editor.pane.clientHeight * devicePixelRatio);
+  if (!w || !h || exceedsCanvasBudget(w, h)) return false;
+  saveVisibleEditorsToVersions();
+  const base = document.createElement('canvas');
+  base.width = w;
+  base.height = h;
+  const ctx = getCtx(base);
+  ctx.fillStyle = getComputedStyle(editor.pane).backgroundColor;
+  ctx.fillRect(0, 0, w, h);
+  const v = makeVersion(ctx.getImageData(0, 0, w, h), new ImageData(w, h));
+  state.versions.push(v);
+  editor.versionIndex = state.versions.length - 1;
+  state.activeVersion = editor.versionIndex;
+  loadVersionToEditor(editor, v, { fit: true });
+  renderTabs();
+  updateActiveControls();
+  return true;
+}
+
+function onEmptyPaneMouseDown(editor, e) {
+  if (state.tool === 'text') {
+    if (!startBlankCanvas(editor)) return;
+    e.preventDefault(); // the press would take the focus back from the text box
+    openTextInput(editor, e);
+  } else if (state.tool !== 'erase' && state.tool !== 'pick') {
+    // Wait for a drag: a click may only be meant to bring the window forward.
+    editor.blankPress = { clientX: e.clientX, clientY: e.clientY, button: 0 };
+  }
+}
+
+function onPaneMouseMove(editor, e) {
+  const press = editor.blankPress;
+  if (!press) return;
+  if (!(e.buttons & 1) || editor.versionIndex >= 0) {
+    editor.blankPress = null;
+    return;
+  }
+  if (Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) < BLANK_DRAG_THRESHOLD) return;
+  editor.blankPress = null;
+  if (!startBlankCanvas(editor)) return;
+  onCanvasMouseDown(editor, press);
+  onCanvasMouseMove(editor, e);
 }
 
 function onCanvasMouseDown(editor, e) {
@@ -848,7 +989,9 @@ function onCanvasMouseMove(editor, e) {
   const { x, y } = getCanvasPos(editor, e);
 
   if (state.tool === 'erase') {
-    eraseAtPoint(editor, x, y);
+    eraseAtPoint(editor, x, y, editor.startX, editor.startY);
+    editor.startX = x;
+    editor.startY = y;
   } else if (state.tool === 'draw') {
     editor.ctx.lineTo(x, y);
     editor.ctx.stroke();
@@ -899,7 +1042,7 @@ function commitText(editor) {
   if (!val || editor.versionIndex < 0) return;
   pushVersionUndo(editor);
   setupCtx(editor);
-  editor.ctx.font = `${state.textSize}px "Segoe UI", system-ui, sans-serif`;
+  editor.ctx.font = textFont();
   editor.ctx.strokeStyle = '#000';
   editor.ctx.lineWidth = 1.5;
   editor.ctx.lineJoin = 'miter';
@@ -909,9 +1052,42 @@ function commitText(editor) {
   markVersionChanged(editor);
 }
 
+const textFont = () => `${state.textSize}px "Segoe UI", system-ui, sans-serif`;
+
+// Put the box where its text sits exactly where commitText will draw it.
+function placeTextInput(editor) {
+  const { textInput: input, textInputWrapper: wrapper } = editor;
+  input.style.fontSize = state.textSize + 'px';
+  editor.ctx.save();
+  editor.ctx.font = textFont();
+  const ascent = editor.ctx.measureText('').fontBoundingBoxAscent;
+  editor.ctx.restore();
+  const style = getComputedStyle(input);
+  // Not clientLeft: for a text input it already counts the padding.
+  const inset = (side) => parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]);
+  wrapper.style.left = editor.textClickX - inset('Left') + 'px';
+  wrapper.style.top = editor.textClickY - input.offsetTop - inset('Top') - ascent + 'px';
+}
+
+function openTextInput(editor, e) {
+  const { x, y } = getCanvasPos(editor, e);
+  editor.textClickX = x;
+  editor.textClickY = y;
+  editor.textInput.style.color = state.color;
+  editor.textInputWrapper.style.display = 'block';
+  placeTextInput(editor);
+  editor.textInput.value = '';
+  editor.textInput.focus();
+}
+
 function attachEditorEvents(editor) {
+  editor.pane.addEventListener('mousemove', (e) => onPaneMouseMove(editor, e));
   editor.pane.addEventListener('mousedown', (e) => {
     focusEditor(editor);
+    if (e.button === 0 && !e.ctrlKey && editor.versionIndex < 0) {
+      onEmptyPaneMouseDown(editor, e);
+      return;
+    }
     if (e.button === 1) {
       e.preventDefault();
       return;
@@ -926,8 +1102,8 @@ function attachEditorEvents(editor) {
     }
     if (e.button === 0 && e.ctrlKey && editor.versionIndex >= 0) {
       e.preventDefault();
-      pushVersionUndo(editor);
       editor.isRotating = true;
+      editor.rotateMoved = false;
       const v = state.versions[editor.versionIndex];
       editor.rotateStartAngle = v.rotation;
       const areaRect = editor.pane.getBoundingClientRect();
@@ -971,16 +1147,7 @@ function attachEditorEvents(editor) {
   editor.canvas.addEventListener('click', (e) => {
     focusEditor(editor);
     if (state.tool !== 'text' || editor.versionIndex < 0) return;
-    const { x, y } = getCanvasPos(editor, e);
-    editor.textClickX = x;
-    editor.textClickY = y;
-    editor.textInputWrapper.style.left = x + 'px';
-    editor.textInputWrapper.style.top = (y - 32) + 'px';
-    editor.textInput.style.color = state.color;
-    editor.textInput.style.fontSize = state.textSize + 'px';
-    editor.textInputWrapper.style.display = 'block';
-    editor.textInput.value = '';
-    editor.textInput.focus();
+    openTextInput(editor, e);
   });
 
   editor.textInput.addEventListener('keydown', (e) => {
@@ -1006,6 +1173,8 @@ function attachEditorEvents(editor) {
     e.preventDefault();
     e.stopPropagation();
     editor.textDragging = true;
+    editor.textDragX = e.clientX;
+    editor.textDragY = e.clientY;
     document.body.style.cursor = 'move';
   });
 
@@ -1032,13 +1201,15 @@ document.addEventListener('mousemove', (e) => {
   const rotating = editors.find((editor) => editor.isRotating);
   if (rotating) {
     if (rotating.versionIndex < 0) return;
+    if (!rotating.rotateMoved) pushVersionUndo(rotating); // a click alone is not an edit
+    rotating.rotateMoved = true;
     const v = state.versions[rotating.versionIndex];
     const mouseAngle = Math.atan2(
       e.clientY - rotating.rotateCenter.y,
       e.clientX - rotating.rotateCenter.x
     ) * 180 / Math.PI;
     v.rotation = rotating.rotateStartAngle + (mouseAngle - rotating.rotateStartMouseAngle);
-    v.modified = true;
+    markModified(v);
     visibleEditors()
       .filter((editor) => editor.versionIndex === rotating.versionIndex)
       .forEach(applyTransform);
@@ -1058,18 +1229,20 @@ document.addEventListener('mousemove', (e) => {
 
   const textEditor = editors.find((editor) => editor.textDragging);
   if (textEditor) {
-    textEditor.textClickX += e.movementX / textEditor.zoom;
-    textEditor.textClickY += e.movementY / textEditor.zoom;
-    textEditor.textInputWrapper.style.left = textEditor.textClickX + 'px';
-    textEditor.textInputWrapper.style.top = (textEditor.textClickY - 32) + 'px';
+    const { dx, dy } = imageDelta(textEditor, e.clientX - textEditor.textDragX, e.clientY - textEditor.textDragY);
+    textEditor.textDragX = e.clientX;
+    textEditor.textDragY = e.clientY;
+    textEditor.textClickX += dx;
+    textEditor.textClickY += dy;
+    placeTextInput(textEditor);
     return;
   }
 
   const cropEditor = editors.find((editor) => editor.cropDragging);
   if (!cropEditor) return;
 
-  const dx = (e.clientX - cropEditor.cropDragging.startMouseX) / cropEditor.zoom;
-  const dy = (e.clientY - cropEditor.cropDragging.startMouseY) / cropEditor.zoom;
+  const { dx, dy } = imageDelta(cropEditor,
+    e.clientX - cropEditor.cropDragging.startMouseX, e.clientY - cropEditor.cropDragging.startMouseY);
   const sf = cropEditor.cropDragging.startFrame;
   const imgW = cropEditor.canvas.width;
   const imgH = cropEditor.canvas.height;
@@ -1108,7 +1281,14 @@ document.addEventListener('mousemove', (e) => {
   }
 
   cropEditor.cropFrame = { x, y, w, h };
+  state.versions[cropEditor.versionIndex].cropFrame = { x, y, w, h };
   updateCropOverlayDOM(cropEditor);
+});
+
+// A blank canvas fills its pane, so a drag easily ends outside it. Finish the
+// stroke there too, or it would keep following the cursor after the release.
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 0) editors.forEach((editor) => finishDrawing(editor, e));
 });
 
 document.addEventListener('mouseup', (e) => {
@@ -1139,6 +1319,7 @@ document.addEventListener('mouseup', (e) => {
 
 function undo() {
   const editor = activeEditor();
+  finishDrawing(editor);
   if (editor.versionIndex < 0) return;
   const v = state.versions[editor.versionIndex];
   if (!v.undoStack.length) return;
@@ -1146,13 +1327,14 @@ function undo() {
   if (!current) return;
   v.redoStack.push(current);
   restoreVersionSnapshot(editor, v, v.undoStack.pop());
-  v.modified = true;
+  markModified(v);
   refreshEditorsForVersion(editor.versionIndex, editor);
   showToast('Undo');
 }
 
 function redo() {
   const editor = activeEditor();
+  finishDrawing(editor);
   if (editor.versionIndex < 0) return;
   const v = state.versions[editor.versionIndex];
   if (!v.redoStack.length) return;
@@ -1160,7 +1342,7 @@ function redo() {
   if (!current) return;
   v.undoStack.push(current);
   restoreVersionSnapshot(editor, v, v.redoStack.pop());
-  v.modified = true;
+  markModified(v);
   refreshEditorsForVersion(editor.versionIndex, editor);
   showToast('Redo');
 }
@@ -1187,7 +1369,8 @@ function renderTabs() {
     if (i > 0) {
       const closeBtn = document.createElement('span');
       closeBtn.className = 'tab-close';
-      closeBtn.textContent = 'x';
+      closeBtn.textContent = '×';
+      closeBtn.title = 'Close';
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeVersion(i);
@@ -1243,16 +1426,18 @@ function makeVersion(baseImageData, annotationData, filePath = null) {
 function closeVersion(idx) {
   if (idx === 0 || idx >= state.versions.length) return;
   saveVisibleEditorsToVersions();
+  flushAutosave();
   state.versions.splice(idx, 1);
   state.versions.forEach((v, i) => { v.name = String(i + 1); });
 
   editors.forEach((editor) => {
-    if (editor.versionIndex === idx) {
+    const wasShown = editor.versionIndex === idx;
+    if (wasShown) {
       editor.versionIndex = Math.min(idx, state.versions.length - 1);
     } else if (editor.versionIndex > idx) {
       editor.versionIndex -= 1;
     }
-    if (editor.versionIndex >= 0 && !editor.pane.hidden) {
+    if (wasShown && !editor.pane.hidden) {
       loadVersionToEditor(editor, state.versions[editor.versionIndex], { fit: true });
     }
   });
@@ -1264,6 +1449,7 @@ function closeVersion(idx) {
 }
 
 function clearWorkspace(showMessage = true) {
+  flushAutosave();
   state.versions = [];
   state.activeVersion = -1;
   editors.forEach(clearEditor);
@@ -1397,15 +1583,19 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     redo();
   }
-  if (e.ctrlKey && e.key === 'v') {
+  if (key === 'escape') {
+    setSettingsMenuOpen(false);
+    setScaleMenuOpen(false);
+  }
+  if (e.ctrlKey && key === 'v' && !e.shiftKey && !e.repeat) {
     e.preventDefault();
     pasteFromClipboard();
   }
-  if (e.ctrlKey && e.key === 'c' && !hasActiveTextInput()) {
+  if (e.ctrlKey && key === 'c' && !hasActiveTextInput()) {
     e.preventDefault();
     copyImage();
   }
-  if (e.ctrlKey && e.key === 's') {
+  if (e.ctrlKey && key === 's') {
     e.preventDefault();
     save();
   }
@@ -1419,16 +1609,27 @@ document.addEventListener('paste', (e) => {
   pasteFromClipboard();
 });
 
+let toolBeforePick = state.tool;
+
+function selectTool(tool) {
+  if (tool === 'pick' && state.tool !== 'pick') toolBeforePick = state.tool;
+  state.tool = tool;
+  document.querySelectorAll('.tool-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tool === tool);
+  });
+  editors.forEach((editor) => {
+    editor.canvas.style.cursor = tool === 'text' ? 'text' : 'crosshair';
+    if (tool !== 'text') editor.textInputWrapper.style.display = 'none';
+  });
+  syncPickPanel();
+}
+
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    state.tool = btn.dataset.tool;
-    document.querySelectorAll('.tool-btn').forEach((candidate) => candidate.classList.remove('active'));
-    btn.classList.add('active');
-    editors.forEach((editor) => {
-      editor.canvas.style.cursor = state.tool === 'text' ? 'text' : 'crosshair';
-      if (state.tool !== 'text') editor.textInputWrapper.style.display = 'none';
-    });
-    syncPickPanel();
+    const { tool } = btn.dataset;
+    // The Color tool opens a panel, so its button is a toggle: a second click
+    // closes it and hands back the tool that was in use before.
+    selectTool(tool === 'pick' && state.tool === 'pick' ? toolBeforePick : tool);
   });
 });
 
@@ -1463,6 +1664,19 @@ btnCustomColor.addEventListener('mousedown', (e) => {
 
 btnCustomColor.addEventListener('click', () => colorPickerInput.click());
 
+// The browser closes the open colour popup on press, then the click that follows
+// opens it again. Note at press time that it was open and drop that click, so a
+// second click on the square closes the popup.
+let colorPopupWasOpen = false;
+colorPickerInput.addEventListener('pointerdown', () => {
+  colorPopupWasOpen = colorPickerInput.matches(':open');
+});
+colorPickerInput.addEventListener('click', (e) => {
+  // detail is 0 for a keyboard or scripted click, which has no press of its own.
+  if (colorPopupWasOpen && e.detail > 0) e.preventDefault();
+  colorPopupWasOpen = false;
+});
+
 colorPickerInput.addEventListener('input', () => {
   setColor(colorPickerInput.value);
   btnCustomColor.style.color = colorPickerInput.value;
@@ -1473,6 +1687,12 @@ colorPickerInput.addEventListener('input', () => {
 });
 
 btnCustomColor.style.color = state.color;
+
+snapLinesInput.addEventListener('change', () => {
+  appSettings.snapLines = snapLinesInput.checked;
+  saveAppSettings();
+  snapLinesInput.blur(); // or a later Space would toggle it
+});
 
 strokeWidthSelect.addEventListener('change', async () => {
   appSettings.strokeWidth = normalizeStrokeWidth(strokeWidthSelect.value);
@@ -1485,7 +1705,7 @@ textSizeSelect.addEventListener('change', () => {
   state.textSize = parseInt(textSizeSelect.value, 10);
   editors.forEach((editor) => {
     if (editor.textInputWrapper.style.display !== 'none') {
-      editor.textInput.style.fontSize = state.textSize + 'px';
+      placeTextInput(editor);
       editor.textInput.focus();
     }
   });
@@ -1509,6 +1729,11 @@ function endSliderUndo(slider) {
   if (snap) pushUndo(activeEditor(), snap);
 }
 
+// A drag that ends where it began fires no `change`. Drop what it recorded, or
+// the next gesture would commit that old picture as its own undo step.
+[brightnessSlider, contrastSlider].forEach((slider) => ['pointerdown', 'keydown'].forEach((type) =>
+  slider.addEventListener(type, () => sliderGestureSnapshots.delete(slider))));
+
 brightnessSlider.addEventListener('change', () => endSliderUndo(brightnessSlider));
 contrastSlider.addEventListener('change', () => endSliderUndo(contrastSlider));
 
@@ -1517,7 +1742,7 @@ brightnessSlider.addEventListener('input', () => {
   if (!v) return;
   beginSliderUndo(brightnessSlider);
   v.brightness = parseInt(brightnessSlider.value, 10);
-  v.modified = true;
+  markModified(v);
   brightnessValue.textContent = v.brightness;
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
@@ -1529,7 +1754,7 @@ contrastSlider.addEventListener('input', () => {
   if (!v) return;
   beginSliderUndo(contrastSlider);
   v.contrast = parseInt(contrastSlider.value, 10);
-  v.modified = true;
+  markModified(v);
   contrastValue.textContent = v.contrast;
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
@@ -1541,7 +1766,7 @@ btnResetBrightness.addEventListener('click', () => {
   if (!v) return;
   pushVersionUndo();
   v.brightness = 100;
-  v.modified = true;
+  markModified(v);
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
     .forEach(applyBC);
@@ -1553,7 +1778,7 @@ btnResetContrast.addEventListener('click', () => {
   if (!v) return;
   pushVersionUndo();
   v.contrast = 100;
-  v.modified = true;
+  markModified(v);
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
     .forEach(applyBC);
@@ -1565,7 +1790,7 @@ btnRotateCW.addEventListener('click', () => {
   if (!v) return;
   pushVersionUndo();
   v.rotation = ((v.rotation + 90) % 360 + 360) % 360;
-  v.modified = true;
+  markModified(v);
   refreshEditorsForVersion(activeEditor().versionIndex);
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
@@ -1577,7 +1802,7 @@ btnRotateCCW.addEventListener('click', () => {
   if (!v) return;
   pushVersionUndo();
   v.rotation = ((v.rotation - 90) % 360 + 360) % 360;
-  v.modified = true;
+  markModified(v);
   refreshEditorsForVersion(activeEditor().versionIndex);
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
@@ -1589,14 +1814,15 @@ btnResetRotation.addEventListener('click', () => {
   if (!v) return;
   pushVersionUndo();
   v.rotation = 0;
-  v.modified = true;
+  markModified(v);
   visibleEditors()
     .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
     .forEach(applyTransform);
   updateActiveControls();
 });
 
-function getOutputDataURL(editor, scale = 1, { autoCrop = false } = {}) {
+// Draws the image as it leaves the app: crop, rotation, brightness, annotations.
+function renderOutput(editor, scale = 1, { autoCrop = false } = {}) {
   const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
   if (!v) return null;
 
@@ -1653,13 +1879,30 @@ function getOutputDataURL(editor, scale = 1, { autoCrop = false } = {}) {
   tCtx.filter = 'none';
   tCtx.drawImage(annTmp, x, y, w, h, 0, 0, w * s, h * s);
 
-  const dataURL = tmp.toDataURL('image/png');
+  if (cropped) note = note ? `visible area, ${note}` : 'visible area';
+  return { canvas: tmp, note };
+}
+
+function getOutputDataURL(editor, scale, options) {
+  const out = renderOutput(editor, scale, options);
+  if (!out) return null;
+  const dataURL = out.canvas.toDataURL('image/png');
   // Last line of defence: never hand a caller something that isn't a PNG. An
   // over-budget canvas yields the 6-character "data:," and every downstream
   // consumer (disk, clipboard) would accept it silently.
   if (!dataURL.startsWith('data:image/png') || dataURL.length < 64) return null;
-  if (cropped) note = note ? `visible area, ${note}` : 'visible area';
-  return { dataURL, note };
+  return { dataURL, note: out.note };
+}
+
+// The same PNG, encoded off the main thread so drawing never waits for it.
+function encodeInBackground(canvas) {
+  return new Promise((resolve) => canvas.toBlob((blob) => {
+    if (!blob) { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  }, 'image/png'));
 }
 
 function autoTimestamp() {
@@ -1698,21 +1941,23 @@ async function save() {
     return;
   }
   saveVisibleEditorsToVersions();
+  // Everything about the image is read before the first await: another tab may
+  // be in front by the time that returns.
   const v = state.versions[editor.versionIndex];
+  const number = editor.versionIndex + 1;
+  const out = getOutputDataURL(editor, 1);
+  if (!out) {
+    showToast('Export failed — image too large to render');
+    return;
+  }
   let filePath = v.filePath;
   let savedName = null;
 
   if (!filePath) {
     const folder = await ensureSaveFolder();
     if (!folder) return;
-    savedName = `screenshot_${autoTimestamp()}_${editor.versionIndex + 1}.png`;
+    savedName = `screenshot_${autoTimestamp()}_${number}.png`;
     filePath = joinPath(folder, savedName);
-  }
-
-  const out = getOutputDataURL(editor, 1);
-  if (!out) {
-    showToast('Export failed — image too large to render');
-    return;
   }
 
   const ok = await window.annotatorAPI.saveFile({ path: filePath, dataURL: out.dataURL });
@@ -1726,10 +1971,65 @@ async function save() {
   }
 }
 
+/* ── Autosave ───────────────────────────────────────────────────────────── */
+// Every image, from its first edit on: an untouched one is still wherever it came
+// from, and the app opens the clipboard's picture on each start. Each image keeps
+// its own autosave_*.png, apart from the file it was opened from or saved to.
+
+const AUTOSAVE_DELAY = 250; // ms after the last change
+let autosaveTimer = 0;
+let autosaveQueue = Promise.resolve(); // one write at a time, in order
+let autosaveBusy = 0; // writes not finished yet
+
+function scheduleAutosave(v) {
+  if (!appSettings.autoSaveEnabled) return;
+  v.autosaveDue = true;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(flushAutosave, AUTOSAVE_DELAY);
+}
+
+// Renders before returning, so the caller may drop the versions right after.
+// Returns whether anything was due.
+function flushAutosave() {
+  clearTimeout(autosaveTimer);
+  const due = state.versions.filter((v) => v.autosaveDue);
+  for (const v of due) {
+    v.autosaveDue = false;
+    const index = state.versions.indexOf(v);
+    // The whole image, whatever crop frame it has.
+    const out = renderOutput({ versionIndex: index, cropFrame: { w: 0, h: 0 }, canvas: v.baseImageData }).canvas;
+    v.autosaveName ??= `autosave_${autoTimestamp()}_${index + 1}.png`;
+    autosaveBusy++;
+    autosaveQueue = autosaveQueue.then(() => writeAutosave(v, out)).catch((error) => {
+      console.error('Autosave failed:', error);
+      showToast('Autosave failed');
+    }).finally(() => { autosaveBusy--; });
+  }
+  return due.length > 0;
+}
+
+async function writeAutosave(v, canvas) {
+  if (!v.autosavePath) {
+    const own = appSettings.autoSaveFolder;
+    const folder = own && await window.annotatorAPI.ensureFolder(own) ? own : await ensureSaveFolder();
+    if (!folder) return; // ensureSaveFolder has said why
+    v.autosavePath = joinPath(folder, v.autosaveName);
+  }
+  const dataURL = await encodeInBackground(canvas);
+  const ok = dataURL && await window.annotatorAPI.saveFile({ path: v.autosavePath, dataURL });
+  if (!ok) {
+    showToast('Autosave failed');
+  } else if (!v.autosaved) {
+    v.autosaved = true;
+    showToast(`Autosaving as ${v.autosaveName}`);
+  }
+}
+
 async function saveAs() {
   const editor = activeEditor();
   if (editor.versionIndex < 0) return;
   saveVisibleEditorsToVersions();
+  const v = state.versions[editor.versionIndex]; // not whatever is in front when the dialog closes
   const out = getOutputDataURL(editor, 1);
   if (!out) {
     showToast('Export failed — image too large to render');
@@ -1740,7 +2040,6 @@ async function saveAs() {
     defaultName: `screenshot_${autoTimestamp()}_${editor.versionIndex + 1}.png`,
   });
   if (filePath) {
-    const v = state.versions[editor.versionIndex];
     v.filePath = filePath;
     v.manualFileName = true;
     v.modified = false;
