@@ -829,7 +829,7 @@ describe('tool rows', () => {
 
   // The rows used to run past the right edge below ~720px, hiding Split and Measure.
   // Both sides of each breakpoint in style.css, plus the minimum window size.
-  for (const width of [600, 660, 661, 764, 765, 880, 881]) test(`nothing is cut off at ${width}px`, async () => {
+  for (const width of [600, 690, 691, 800, 801, 880, 881]) test(`nothing is cut off at ${width}px`, async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 400, deviceScaleFactor: 1, mobile: false });
     try {
       await reset(2400, 900);

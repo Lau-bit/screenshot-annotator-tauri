@@ -5,7 +5,7 @@ Two suites, plus tools for driving the real app.
 ## `npm test` — frontend regression suite
 
 ```
-npm test          # regression + color-pick + stability, in parallel
+npm test          # regression + color-pick + compare + stability, in parallel
 ```
 
 Serves the real `src/` over loopback with a mock Tauri bridge injected ahead of
@@ -28,6 +28,10 @@ Every case names a real defect that it failed on before the fix:
 
 `color-pick.test.mjs` covers the Color tool (pixel/area picks, the RGB panel) with
 real CDP mouse input. Set `PICK_SHOT=<path prefix>` to also write screenshots.
+
+`compare.test.mjs` covers the Compare colors tool: picking A and B, and which pair
+is there again after closing the panel, changing tabs, splitting or clearing. Set
+`COMPARE_SHOT=<path prefix>` to also write screenshots.
 
 `stability.test.mjs` covers editing bugs that lost work or put it in the wrong place:
 undo history, interrupted strokes, crop and text on rotated images, saving, autosave.

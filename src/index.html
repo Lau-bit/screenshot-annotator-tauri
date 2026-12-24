@@ -21,6 +21,10 @@
       <path d="M7.3 3.9l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
       <path d="M10.4 5.6l2-2" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" />
     </symbol>
+    <symbol id="icon-compare" viewBox="0 0 16 16">
+      <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+      <path d="M8 2.7h4.7a1.6 1.6 0 0 1 1.6 1.6v7.4a1.6 1.6 0 0 1-1.6 1.6H8z" fill="currentColor" />
+    </symbol>
   </svg>
 
   <!-- The window is undecorated (tauri.conf.json), so this strip IS the title bar.
@@ -136,6 +140,7 @@
     </select>
     <button class="tool-btn" data-tool="erase" title="Erase annotations (restores original)">Erase</button>
     <button class="tool-btn tool-btn-icon" data-tool="pick" title="Color: click a pixel or drag over an area to read its colors" aria-label="Color"><svg class="icon" aria-hidden="true"><use href="#icon-pipette" /></svg></button>
+    <button class="tool-btn tool-btn-icon" data-tool="compare" title="Compare colors: click two pixels to see them next to each other" aria-label="Compare colors"><svg class="icon" aria-hidden="true"><use href="#icon-compare" /></svg></button>
 
     <div class="toolbar-divider"></div>
 
@@ -245,7 +250,7 @@
       <div id="measure-layer-right" class="measure-layer"></div>
     </div>
 
-    <!-- Color tool readout; shown only while that tool is selected -->
+    <!-- Readout of the Color and Compare tools; shown only while one is selected -->
     <aside id="pick-panel" aria-label="Color analysis" hidden>
       <div class="pick-live">
         <canvas id="pick-loupe" width="99" height="99" aria-hidden="true"></canvas>
@@ -258,6 +263,31 @@
         </div>
       </div>
       <div id="pick-result"></div>
+      <div id="compare-view" hidden>
+        <div class="pick-head">
+          <span class="pick-title">Compare colors</span>
+          <span class="compare-buttons">
+            <button type="button" class="pick-copy" id="btn-compare-layout"><svg class="icon" aria-hidden="true"><use href="#icon-compare" /></svg></button>
+            <button type="button" class="pick-copy" id="btn-compare-close" title="Close (Esc); the two colors are kept" aria-label="Close compare colors">✕</button>
+          </span>
+        </div>
+        <div id="compare-hint" class="pick-dim"></div>
+        <div id="compare-swatches">
+          <button type="button" class="compare-swatch"><span class="compare-letter">A</span></button>
+          <button type="button" class="compare-swatch"><span class="compare-letter">B</span></button>
+        </div>
+        <div class="compare-values">
+          <span class="pick-dim">A</span>
+          <button type="button" class="compare-value pick-mono"></button>
+          <button type="button" class="compare-value pick-mono"></button>
+        </div>
+        <div class="compare-values">
+          <span class="pick-dim">B</span>
+          <button type="button" class="compare-value pick-mono"></button>
+          <button type="button" class="compare-value pick-mono"></button>
+        </div>
+        <div id="compare-diff" title="B minus A, per channel (0–255)"></div>
+      </div>
     </aside>
   </div>
 

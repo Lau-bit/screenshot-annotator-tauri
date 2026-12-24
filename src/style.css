@@ -1198,7 +1198,8 @@ body.picking .crop-handle { visibility: hidden; }
 .pick-avg-label { padding: 0 4px 2px; }
 
 .pick-row,
-.pick-color {
+.pick-color,
+.compare-value {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1215,7 +1216,8 @@ body.picking .crop-handle { visibility: hidden; }
 }
 .pick-row { gap: 6px; }
 .pick-row:hover,
-.pick-color:hover { background: var(--control-hover); }
+.pick-color:hover,
+.compare-value:hover { background: var(--control-hover); }
 
 .pick-channel { margin-bottom: 8px; }
 .pick-channel-head { display: flex; justify-content: space-between; margin-bottom: 3px; }
@@ -1226,6 +1228,89 @@ body.picking .crop-handle { visibility: hidden; }
 .ch-red { --ch: #f04848; }
 .ch-green { --ch: #35b85a; }
 .ch-blue { --ch: #4a86ff; }
+
+/* ── Compare colors ───────────────────────────────────────────────────── */
+
+/* The two colors come before the loupe, so a small window shows them without scrolling. */
+#pick-panel:not([hidden]):has(#compare-view:not([hidden])) { display: flex; flex-direction: column; }
+#compare-view { flex-shrink: 0; }
+#pick-panel:has(#compare-view:not([hidden])) .pick-live {
+  order: 1;
+  flex-shrink: 0;
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.compare-buttons { display: flex; gap: 4px; }
+.compare-buttons .pick-copy { height: 22px; min-width: 24px; justify-content: center; padding: 0 5px; }
+/* The icon shows the layout the button switches to. */
+#compare-view:not(.stacked) #btn-compare-layout .icon { transform: rotate(90deg); }
+#compare-hint { margin: 4px 0 8px; }
+
+/* The two colors touch: a gap or a border between them would hide a small difference. */
+#compare-swatches {
+  display: flex;
+  height: 130px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border: 1px solid var(--control-border-hover);
+  border-radius: 4px;
+}
+.stacked #compare-swatches { flex-direction: column; }
+.compare-swatch {
+  position: relative;
+  flex: 1;
+  background: var(--control);
+  border: none;
+  cursor: pointer;
+}
+.compare-swatch:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -3px; }
+.compare-letter {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 18px;
+  height: 18px;
+  background: #000;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.compare-swatch + .compare-swatch .compare-letter { left: auto; right: 6px; }
+.stacked .compare-swatch + .compare-swatch .compare-letter { left: 6px; top: auto; bottom: 6px; }
+.compare-swatch[aria-pressed="true"] .compare-letter { background: #fff; border-color: #000; color: #000; }
+
+.compare-values { display: flex; align-items: center; gap: 4px; }
+.compare-values > .pick-dim { width: 12px; flex-shrink: 0; }
+.compare-value { width: auto; }
+.compare-value.pick-mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; }
+.compare-value:disabled { background: none; color: var(--text-muted); cursor: default; }
+#compare-diff { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+/* Upright size at any zoom; the ring around the pixel is .pick-marker's. */
+.pick-marker[data-letter]::before {
+  content: attr(data-letter);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  background: #000;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  font: 700 10px/14px sans-serif;
+  text-align: center;
+  transform: scale(var(--inv-zoom, 1)) translate(7px, -23px);
+  transform-origin: 0 0;
+}
+.pick-marker[data-letter].active::before { background: #fff; border-color: #000; color: #000; }
 
 .pick-color { padding: 3px 4px; }
 .pick-color .pick-swatch { width: 26px; height: 26px; }
@@ -1238,7 +1323,7 @@ body.picking .crop-handle { visibility: hidden; }
 @media (max-width: 880px) {
   .wide-only { display: none; }
 }
-@media (max-width: 764px) {
+@media (max-width: 800px) {
   #toolbar { gap: 3px; padding: 0 6px; }
   #toolbar .toolbar-divider { margin: 0 3px; }
   .tool-btn { padding: 0 5px; }
@@ -1253,7 +1338,9 @@ body.picking .crop-handle { visibility: hidden; }
   #image-bar .toolbar-divider { margin: 0 2px; }
   #image-bar input[type="range"] { width: 64px; }
 }
-@media (max-width: 660px) {
+@media (max-width: 690px) {
+  .tool-btn { padding: 0 3px; }
+  .tool-btn.tool-main { padding: 0 6px; }
   .tool-snap-text { display: none; }
   #toolbar { gap: 2px; }
   .color-swatch,

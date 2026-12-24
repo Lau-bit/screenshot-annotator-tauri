@@ -155,6 +155,15 @@ function makeEditor(index, ids) {
     textDragging: false,
     blankPress: null, // where a drag on the empty pane began
   };
+  // The Compare tool's two pixels, A and B.
+  editor.compareMarkers = ['A', 'B'].map((letter) => {
+    const marker = document.createElement('div');
+    marker.className = 'pick-marker pixel';
+    marker.dataset.letter = letter;
+    marker.hidden = true;
+    editor.canvasWrapper.append(marker);
+    return marker;
+  });
   editor.baseCtx = getCtx(editor.baseCanvas);
   editor.ctx = getCtx(editor.canvas);
   return editor;
@@ -928,7 +937,7 @@ function onEmptyPaneMouseDown(editor, e) {
     if (!startBlankCanvas(editor)) return;
     e.preventDefault(); // the press would take the focus back from the text box
     openTextInput(editor, e);
-  } else if (state.tool !== 'erase' && state.tool !== 'pick') {
+  } else if (state.tool !== 'erase' && !isPickTool()) {
     // Wait for a drag: a click may only be meant to bring the window forward.
     editor.blankPress = { clientX: e.clientX, clientY: e.clientY, button: 0 };
   }
@@ -956,6 +965,10 @@ function onCanvasMouseDown(editor, e) {
   if (state.tool === 'text') return;
   if (state.tool === 'pick') {
     beginPick(editor, e);
+    return;
+  }
+  if (state.tool === 'compare') {
+    beginComparePick(editor, e);
     return;
   }
 
@@ -1407,8 +1420,11 @@ function switchFocusedEditorToVersion(idx) {
   updateActiveControls();
 }
 
+let lastVersionId = 0;
+
 function makeVersion(baseImageData, annotationData, filePath = null) {
   return {
+    id: ++lastVersionId, // the name is a position and changes when a tab closes
     name: String(state.versions.length + 1),
     baseImageData,
     annotationData,
@@ -1420,6 +1436,7 @@ function makeVersion(baseImageData, annotationData, filePath = null) {
     modified: false,
     undoStack: [],
     redoStack: [],
+    comparePair: null, // the last Compare pair with a color from this image
   };
 }
 
@@ -1584,8 +1601,10 @@ document.addEventListener('keydown', (e) => {
     redo();
   }
   if (key === 'escape') {
+    const menuOpen = settingsMenu.classList.contains('open') || scaleDropdown.classList.contains('open');
     setSettingsMenuOpen(false);
     setScaleMenuOpen(false);
+    if (!menuOpen && state.tool === 'compare') selectTool(toolBeforePick);
   }
   // Every Ctrl+V is taken here, repeats and Shift included: one left to the
   // browser arrives as a `paste` event below and pastes after all.
@@ -1613,8 +1632,13 @@ document.addEventListener('paste', (e) => {
 
 let toolBeforePick = state.tool;
 
+// Color and Compare read pixels and share the side panel; neither draws.
+function isPickTool(tool = state.tool) {
+  return tool === 'pick' || tool === 'compare';
+}
+
 function selectTool(tool) {
-  if (tool === 'pick' && state.tool !== 'pick') toolBeforePick = state.tool;
+  if (isPickTool(tool) && !isPickTool()) toolBeforePick = state.tool;
   state.tool = tool;
   document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
@@ -1629,9 +1653,9 @@ function selectTool(tool) {
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const { tool } = btn.dataset;
-    // The Color tool opens a panel, so its button is a toggle: a second click
+    // Color and Compare open a panel, so their buttons are toggles: a second click
     // closes it and hands back the tool that was in use before.
-    selectTool(tool === 'pick' && state.tool === 'pick' ? toolBeforePick : tool);
+    selectTool(isPickTool(tool) && state.tool === tool ? toolBeforePick : tool);
   });
 });
 
@@ -2648,18 +2672,21 @@ function syncPick() {
   if (!holds(pickDrag)) pickDrag = null;
   renderPickMarkers();
   if (state.tool === 'pick') renderPickResult();
+  syncCompare();
 }
 
 // The pixels under a selection can change without a new pick (undo, brightness,
 // bake, another tab). Debounced, because a slider drag fires continuously.
 function schedulePickRefresh() {
-  if (state.tool !== 'pick') return;
+  if (!isPickTool()) return;
   clearTimeout(pickRefreshTimer);
   pickRefreshTimer = setTimeout(syncPick, 80);
 }
 
 function syncPickPanel() {
-  const show = state.tool === 'pick';
+  const show = isPickTool();
+  pickResult.hidden = state.tool === 'compare';
+  compareView.hidden = state.tool !== 'compare';
   if (pickPanel.hidden === show) {
     pickPanel.hidden = !show;
     document.body.classList.toggle('picking', show);
@@ -2667,6 +2694,7 @@ function syncPickPanel() {
     renderPickLive(null);
   }
   pickDrag = null;
+  compareDrag = null;
   syncPick();
 }
 
@@ -2706,10 +2734,10 @@ document.addEventListener('mouseup', (e) => {
 
 editors.forEach((editor) => {
   editor.canvas.addEventListener('mousemove', (e) => {
-    if (state.tool === 'pick') renderPickLive(editor, e);
+    if (isPickTool()) renderPickLive(editor, e);
   });
   editor.canvas.addEventListener('mouseleave', () => {
-    if (state.tool === 'pick') renderPickLive(null);
+    if (isPickTool()) renderPickLive(null);
   });
 });
 
@@ -2733,6 +2761,136 @@ pickPanel.addEventListener('click', (e) => {
   const what = copy || (copyReport === 'info' ? 'color information' : 'main colors');
   showToast(copyText(text) ? `Copied ${what}` : 'Copy failed');
 });
+
+/* ── Compare colors ─────────────────────────────────────────────────────── */
+// Two picked pixels, A and B, shown touching. A color stays as it was when picked,
+// and each image remembers its pair, so closing the panel or changing tabs loses
+// nothing. In split view A and B can come from different images.
+
+const compareView = document.getElementById('compare-view');
+const compareHint = document.getElementById('compare-hint');
+const compareSwatches = [...document.querySelectorAll('.compare-swatch')];
+const compareValues = [...document.querySelectorAll('.compare-values')];
+const compareDiff = document.getElementById('compare-diff');
+const btnCompareLayout = document.getElementById('btn-compare-layout');
+
+// slots: { versionId, x, y, rgb } or null; active: the slot the next click sets
+const newComparePair = () => ({ slots: [null, null], active: 0 });
+let comparePair = newComparePair();
+let compareDrag = null; // { editor, version, picked }
+
+function syncCompare() {
+  const shown = visibleEditors().map((editor) => state.versions[editor.versionIndex]?.id);
+  const isShown = (pair) => pair.slots.some((slot) => slot && shown.includes(slot.versionId));
+  if (!isShown(comparePair)) {
+    const own = activeVersion()?.comparePair;
+    if (own && isShown(own)) comparePair = own;
+    else if (comparePair.slots.some(Boolean)) comparePair = newComparePair();
+  }
+  // A color goes away with its image.
+  comparePair.slots = comparePair.slots.map((slot) =>
+    (slot && state.versions.some((v) => v.id === slot.versionId) ? slot : null));
+  renderCompare();
+}
+
+function renderCompare() {
+  const { slots, active } = comparePair;
+  const on = state.tool === 'compare';
+  editors.forEach((editor) => editor.compareMarkers.forEach((marker, i) => {
+    const slot = slots[i];
+    marker.hidden = !on || !slot || state.versions[editor.versionIndex]?.id !== slot.versionId;
+    if (marker.hidden) return;
+    marker.classList.toggle('active', i === active);
+    Object.assign(marker.style, { left: slot.x + 'px', top: slot.y + 'px', width: '1px', height: '1px' });
+  }));
+  if (!on) return;
+
+  compareHint.textContent = `Click the image to set ${'AB'[active]}`;
+  slots.forEach((slot, i) => {
+    const letter = 'AB'[i];
+    const swatch = compareSwatches[i];
+    swatch.style.background = slot ? rgbToHex(...slot.rgb) : '';
+    swatch.setAttribute('aria-pressed', String(i === active));
+    swatch.setAttribute('aria-label', `Color ${letter}${slot ? ' ' + rgbToHex(...slot.rgb) : ', not set'}`);
+    swatch.title = `Click to change ${letter}`;
+    const texts = slot ? [rgbToHex(...slot.rgb), `rgb(${slot.rgb.join(', ')})`] : ['–', ''];
+    compareValues[i].querySelectorAll('button').forEach((button, n) => {
+      button.textContent = texts[n];
+      button.disabled = !slot;
+      button.title = slot ? `Copy ${texts[n]}` : '';
+      if (slot) button.dataset.copy = texts[n];
+      else delete button.dataset.copy;
+    });
+  });
+
+  const [a, b] = slots;
+  compareDiff.hidden = !a || !b;
+  if (compareDiff.hidden) return;
+  const diff = a.rgb.map((value, c) => b.rgb[c] - value);
+  compareDiff.textContent = diff.some(Boolean)
+    ? 'Difference: ' + diff.map((d, c) => `${'RGB'[c]} ${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}`).join(', ')
+    : 'Same color';
+}
+
+function beginComparePick(editor, e) {
+  syncCompare(); // the debounced refresh after a tab change may still be waiting
+  compareDrag = { editor, version: state.versions[editor.versionIndex], picked: false };
+  updateComparePick(e);
+}
+
+// The color follows the pointer until the button is released.
+function updateComparePick(e) {
+  const { editor, version } = compareDrag;
+  if (state.versions[editor.versionIndex] !== version) {
+    compareDrag = null;
+    return;
+  }
+  const { x, y } = pixelFromEvent(editor, e);
+  const [r, g, b, alpha] = readShownPixels(editor, { x, y, w: 1, h: 1 }).data;
+  if (alpha === 0) return; // fully transparent: there is no color to take
+  compareDrag.picked = true;
+  comparePair.slots[comparePair.active] = { versionId: version.id, x, y, rgb: [r, g, b] };
+  version.comparePair = comparePair;
+  renderCompare();
+}
+
+document.addEventListener('mousemove', (e) => {
+  if (compareDrag) updateComparePick(e);
+});
+
+document.addEventListener('mouseup', (e) => {
+  if (!compareDrag || e.button !== 0) return;
+  const { picked } = compareDrag;
+  compareDrag = null;
+  if (!picked) {
+    showToast('That pixel is fully transparent, no color here');
+    return;
+  }
+  // On to the other color while it is missing; after that, clicks keep changing this one.
+  const other = 1 - comparePair.active;
+  if (!comparePair.slots[other]) comparePair.active = other;
+  renderCompare();
+});
+
+compareSwatches.forEach((swatch, i) => swatch.addEventListener('click', () => {
+  comparePair.active = i;
+  renderCompare();
+}));
+
+function setCompareStacked(stacked) {
+  compareView.classList.toggle('stacked', stacked);
+  btnCompareLayout.title = stacked ? 'Show side by side' : 'Show top and bottom';
+  btnCompareLayout.setAttribute('aria-label', btnCompareLayout.title);
+}
+
+btnCompareLayout.addEventListener('click', () => {
+  const stacked = !compareView.classList.contains('stacked');
+  setCompareStacked(stacked);
+  localStorage.setItem('compareStacked', stacked ? '1' : '');
+});
+setCompareStacked(!!localStorage.getItem('compareStacked'));
+
+document.getElementById('btn-compare-close').addEventListener('click', () => selectTool(toolBeforePick));
 
 // Refit only the panes still showing the automatic fit. Once the user has
 // zoomed or panned deliberately, a resize (or a DPI change, which arrives as
