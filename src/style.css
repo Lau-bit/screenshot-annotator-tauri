@@ -624,6 +624,28 @@ kbd {
   background: transparent;
 }
 
+/* Copy shutter and settling shapes: marks.js */
+.shutter-mark {
+  position: absolute;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+.shutter-mark > div {
+  position: absolute;
+  box-sizing: border-box;
+}
+.settle-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
 /* ── Crop overlay ─────────────────────────────────────────────────────── */
 
 .crop-overlay {

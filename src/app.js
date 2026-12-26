@@ -439,6 +439,7 @@ function focusEditor(editor, { updateControls = true } = {}) {
 }
 
 function clearEditor(editor) {
+  marks.clear();
   editor.versionIndex = -1;
   editor.zoom = 1;
   editor.panX = 0;
@@ -559,6 +560,17 @@ function drawShapePreview(editor, x1, y1, x2, y2) {
     ctx.lineTo(x2, y2);
     ctx.stroke();
   }
+}
+
+// The same shape as an SVG element, for marks.settle. Null for a mere click.
+function shapeElement(editor, x1, y1, x2, y2) {
+  if (Math.hypot(x2 - x1, y2 - y1) * editor.zoom < 3) return null;
+  const [x, y, w, h] = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)];
+  if (state.tool === 'rect') return { tag: 'rect', attrs: { x, y, width: w, height: h } };
+  if (state.tool === 'circle') return { tag: 'ellipse', attrs: { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 } };
+  if (state.tool !== 'line') return null;
+  if (appSettings.snapLines) [x1, y1, x2, y2] = snapLine(editor, x1, y1, x2, y2);
+  return { tag: 'line', attrs: { x1, y1, x2, y2 } };
 }
 
 // An undo entry is the whole editable state of a version, not just its pixels.
@@ -846,6 +858,7 @@ function updateActiveControls() {
 }
 
 function loadVersionToEditor(editor, v, { preserveView = false, fit = false } = {}) {
+  marks.clear();
   const sameSize = editor.canvas.width === v.annotationData.width && editor.canvas.height === v.annotationData.height;
   editor.baseCanvas.width = v.baseImageData.width;
   editor.baseCanvas.height = v.baseImageData.height;
@@ -1034,6 +1047,8 @@ function finishDrawing(editor, e = null) {
       editor.ctx.putImageData(editor.snapshot, 0, 0);
       setupCtx(editor);
       drawShapePreview(editor, editor.startX, editor.startY, x, y);
+      const shape = shapeElement(editor, editor.startX, editor.startY, x, y);
+      if (shape) marks.settle(editor.canvasWrapper, editor.canvas, shape, { colour: state.color, width: appSettings.strokeWidth, zoom: editor.zoom });
     }
     editor.snapshot = null;
   } else {
@@ -1331,6 +1346,7 @@ document.addEventListener('mouseup', (e) => {
 });
 
 function undo() {
+  marks.stop();
   const editor = activeEditor();
   finishDrawing(editor);
   if (editor.versionIndex < 0) return;
@@ -1905,8 +1921,9 @@ function renderOutput(editor, scale = 1, { autoCrop = false } = {}) {
   tCtx.filter = 'none';
   tCtx.drawImage(annTmp, x, y, w, h, 0, 0, w * s, h * s);
 
+  const rect = { x, y, w, h };
   if (cropped) note = note ? `visible area, ${note}` : 'visible area';
-  return { canvas: tmp, note };
+  return { canvas: tmp, note, rect };
 }
 
 function getOutputDataURL(editor, scale, options) {
@@ -1917,7 +1934,7 @@ function getOutputDataURL(editor, scale, options) {
   // over-budget canvas yields the 6-character "data:," and every downstream
   // consumer (disk, clipboard) would accept it silently.
   if (!dataURL.startsWith('data:image/png') || dataURL.length < 64) return null;
-  return { dataURL, note: out.note };
+  return { dataURL, note: out.note, rect: out.rect };
 }
 
 // The same PNG, encoded off the main thread so drawing never waits for it.
@@ -2085,12 +2102,15 @@ async function copyImage() {
     showToast('Copy failed — image too large to render');
     return;
   }
+  const { versionIndex } = editor;
   const ok = await window.annotatorAPI.writeClipboardImage(out.dataURL);
   if (!ok) {
     showToast('Copy failed');
     return;
   }
-  showToast(out.note ? `Copied — ${out.note}` : 'Copied to clipboard');
+  // The shutter says it was copied; words only for what it cannot show.
+  const shown = editor.versionIndex === versionIndex && marks.shutter(editor.canvasWrapper, out.rect, editor.zoom);
+  if (out.note || !shown) showToast(out.note ? `Copied — ${out.note}` : 'Copied to clipboard');
 }
 
 btnSave.addEventListener('click', save);
@@ -2907,6 +2927,11 @@ function refitVisibleEditors() {
   });
 }
 window.addEventListener('resize', refitVisibleEditors);
+
+motion.menu(document.getElementById('animation-menu'), [
+  { id: 'shutter', label: 'Copy shutter', title: 'The edges of what was copied close in and open again, instead of a "Copied" message' },
+  { id: 'settle', label: 'Settling shapes', title: 'A finished rectangle, circle or line settles to its thickness' },
+], 'settings-action');
 
 async function init() {
   await loadAppSettings();
