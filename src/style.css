@@ -213,6 +213,21 @@ body.window-maximized .resize-grips { display: none; }
   color: var(--s-dim, #8c8c96);
 }
 
+/* The number makes way for the check (marks.js) and fades back in. */
+.tab-name { position: relative; transition: color 0.2s; }
+.tab-name:has(.save-mark) { color: transparent; }
+.save-mark {
+  position: absolute;
+  top: calc(50% - 7px);
+  left: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .tab-close {
   width: 16px;
   height: 16px;
@@ -696,7 +711,23 @@ kbd {
   background: transparent;
 }
 
-/* Copy shutter and settling shapes: marks.js */
+/* What marks.js puts on the picture */
+.flash-mark {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+/* Two tones, so it shows on any picture; both lie just outside what is covered. */
+.size-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #fff, 0 0 0 2px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
 .shutter-mark {
   position: absolute;
   z-index: 3;

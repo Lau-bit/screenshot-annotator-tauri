@@ -155,6 +155,7 @@ function makeEditor(index, ids) {
     textClickY: 0,
     textDragging: false,
     blankPress: null, // where a drag on the empty pane began
+    pointer: null, // the mouse in the pane, while it is on the picture
   };
   // The Compare tool's two pixels, A and B.
   editor.compareMarkers = ['A', 'B'].map((letter) => {
@@ -456,6 +457,8 @@ function clearEditor(editor) {
   editor.isRotating = false;
   editor.textDragging = false;
   editor.blankPress = null;
+  editor.pointer = null;
+  syncRing(editor);
   editor.baseCanvas.width = 0;
   editor.baseCanvas.height = 0;
   editor.canvas.width = 0;
@@ -634,6 +637,16 @@ function shapeElement(editor, x1, y1, x2, y2) {
   return null;
 }
 
+const highlighterWidth = () => Math.max(12, appSettings.strokeWidth * 3);
+
+// Show how much the eraser or highlighter covers, around the pointer.
+function syncRing(editor) {
+  let size = 0; // in image pixels
+  if (state.tool === 'erase') size = ERASE_RADIUS[toolVariations.of('erase')] * 2;
+  else if (state.tool === 'draw' && toolVariations.of('draw') === 'highlighter') size = highlighterWidth();
+  marks.ring(editor.pane, editor.versionIndex >= 0 ? editor.pointer : null, size * editor.zoom);
+}
+
 // See-through ink would darken wherever two pieces of one stroke overlap, so the
 // whole stroke is drawn again as one line each time it grows.
 function drawHighlighterStroke(editor) {
@@ -642,7 +655,7 @@ function drawHighlighterStroke(editor) {
   setupCtx(editor);
   ctx.save();
   ctx.globalAlpha = HIGHLIGHT_ALPHA;
-  ctx.lineWidth = Math.max(12, appSettings.strokeWidth * 3);
+  ctx.lineWidth = highlighterWidth();
   ctx.beginPath();
   ctx.moveTo(...editor.strokePoints[0]);
   for (const point of editor.strokePoints) ctx.lineTo(...point);
@@ -671,6 +684,41 @@ function restoreVersionSnapshot(editor, v, snap) {
   v.contrast = snap.contrast;
   applyBC(editor);
   applyTransform(editor);
+}
+
+// The part of the picture two snapshots differ in, in image pixels. Turning it or
+// changing its brightness or contrast is a change to all of it. Null when nothing differs.
+function changedRect(a, b) {
+  const { width, height } = b.image;
+  const whole = { x: 0, y: 0, w: width, h: height };
+  if (a.rotation !== b.rotation || a.brightness !== b.brightness || a.contrast !== b.contrast) return whole;
+  if (a.image.width !== width || a.image.height !== height) return whole;
+  const p = new Uint32Array(a.image.data.buffer);
+  const q = new Uint32Array(b.image.data.buffer);
+  let first = 0;
+  while (first < p.length && p[first] === q[first]) first++;
+  if (first === p.length) return null;
+  let last = p.length - 1;
+  while (p[last] === q[last]) last--;
+  const top = Math.floor(first / width);
+  const bottom = Math.floor(last / width);
+  let left = width;
+  let right = -1;
+  for (let y = top; y <= bottom; y++) {
+    const row = y * width;
+    for (let x = 0; x < left; x++) if (p[row + x] !== q[row + x]) left = x;
+    for (let x = width - 1; x > right; x--) if (p[row + x] !== q[row + x]) right = x;
+  }
+  return { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+}
+
+// Undo and redo light up what they changed; words only when that cannot be seen.
+function showStep(editor, before, after, words) {
+  const rect = motion.isOn('undo') && changedRect(before, after);
+  const visible = rect && visibleImageRect(editor);
+  const seen = visible && intersectRect(rect, visible);
+  if (!seen || !marks.flash(editor.canvasWrapper, rect, editor.zoom)) showToast(words);
+  else toast.classList.remove('show'); // an older message is no longer about this
 }
 
 function pushUndo(editor, snapshot) {
@@ -734,6 +782,7 @@ function applyTransform(editor) {
   // Keep the image-anchored measure overlay glued to the image as it pans/zooms.
   // (renderMeasureEditor is a function declaration, hoisted, so this is safe here.)
   if (state.measure.on) renderMeasureEditor(editor);
+  syncRing(editor);
 }
 
 // The zoom at which the image is fully shown along its tighter axis — exactly
@@ -1284,6 +1333,15 @@ function attachEditorEvents(editor) {
   editor.canvas.addEventListener('mousemove', (e) => onCanvasMouseMove(editor, e));
   editor.canvas.addEventListener('mouseup', (e) => finishDrawing(editor, e));
   editor.canvas.addEventListener('mouseleave', () => onCanvasMouseLeave(editor));
+  editor.canvas.addEventListener('mousemove', (e) => {
+    const box = editor.pane.getBoundingClientRect();
+    editor.pointer = { x: e.clientX - box.left - editor.pane.clientLeft, y: e.clientY - box.top - editor.pane.clientTop };
+    syncRing(editor);
+  });
+  editor.canvas.addEventListener('mouseleave', () => {
+    editor.pointer = null;
+    syncRing(editor);
+  });
   editor.canvas.addEventListener('click', (e) => {
     focusEditor(editor);
     if (state.tool !== 'text' || editor.versionIndex < 0) return;
@@ -1467,10 +1525,11 @@ function undo() {
   const current = versionSnapshot(editor, v);
   if (!current) return;
   v.redoStack.push(current);
-  restoreVersionSnapshot(editor, v, v.undoStack.pop());
+  const step = v.undoStack.pop();
+  restoreVersionSnapshot(editor, v, step);
   markModified(v);
   refreshEditorsForVersion(editor.versionIndex, editor);
-  showToast('Undo');
+  showStep(editor, current, step, 'Undo');
 }
 
 function redo() {
@@ -1482,10 +1541,11 @@ function redo() {
   const current = versionSnapshot(editor, v);
   if (!current) return;
   v.undoStack.push(current);
-  restoreVersionSnapshot(editor, v, v.redoStack.pop());
+  const step = v.redoStack.pop();
+  restoreVersionSnapshot(editor, v, step);
   markModified(v);
   refreshEditorsForVersion(editor.versionIndex, editor);
-  showToast('Redo');
+  showStep(editor, current, step, 'Redo');
 }
 
 function renderTabs() {
@@ -1503,8 +1563,11 @@ function renderTabs() {
       (i === focused.versionIndex ? ' active' : '') +
       (unavailable ? ' unavailable' : '');
     if (unavailable) tab.title = 'Already open in the other editor';
+    else if (v.filePath) tab.title = v.filePath.replaceAll('/', '\\');
     const nameSpan = document.createElement('span');
+    nameSpan.className = 'tab-name';
     nameSpan.textContent = String(i + 1);
+    if (v.saveMark) nameSpan.append(v.saveMark);
     tab.appendChild(nameSpan);
 
     if (i > 0) {
@@ -1824,6 +1887,7 @@ function selectTool(tool) {
   editors.forEach((editor) => {
     editor.canvas.style.cursor = tool === 'text' ? 'text' : 'crosshair';
     if (tool !== 'text') editor.textInputWrapper.style.display = 'none';
+    syncRing(editor);
   });
   syncPickPanel();
 }
@@ -2139,6 +2203,21 @@ async function ensureSaveFolder() {
   return state.saveFolder;
 }
 
+// A check on the image's own tab says it was saved; the tab's tooltip says where.
+// Words for what a check cannot show, and when that tab is not in sight.
+function showSaved(v, words, note) {
+  v.saveMark?.remove();
+  v.saveMark = null;
+  renderTabs(); // the tooltip
+  const name = tabBar.querySelectorAll('.tab-name')[state.versions.indexOf(v)];
+  const box = name?.getBoundingClientRect();
+  const inSight = box && name.parentElement.contains(
+    document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  if (inSight) v.saveMark = marks.check(name, (mark) => { if (v.saveMark === mark) v.saveMark = null; });
+  if (note || !v.saveMark) showToast(note ? `${words} — ${note}` : words);
+  else toast.classList.remove('show');
+}
+
 async function save() {
   const editor = activeEditor();
   if (editor.versionIndex < 0) {
@@ -2169,8 +2248,7 @@ async function save() {
   if (ok) {
     v.filePath = filePath;
     v.modified = false;
-    const base = savedName ? `Saved: ${savedName}` : 'Saved';
-    showToast(out.note ? `${base} — ${out.note}` : base);
+    showSaved(v, savedName ? `Saved: ${savedName}` : 'Saved', out.note);
   } else {
     showToast('Save failed');
   }
@@ -2248,7 +2326,7 @@ async function saveAs() {
     v.filePath = filePath;
     v.manualFileName = true;
     v.modified = false;
-    showToast(out.note ? `Saved — ${out.note}` : 'Saved');
+    showSaved(v, 'Saved', out.note);
   }
 }
 
@@ -3093,6 +3171,9 @@ window.addEventListener('resize', refitVisibleEditors);
 motion.menu(document.getElementById('animation-menu'), [
   { id: 'shutter', label: 'Copy shutter', title: 'The edges of what was copied close in and open again, instead of a "Copied" message' },
   { id: 'settle', label: 'Settling shapes', title: 'A finished rectangle, circle or line settles to its thickness' },
+  { id: 'ring', label: 'Size ring', title: 'A circle at the pointer shows how much the eraser or highlighter covers' },
+  { id: 'undo', label: 'Undo flash', title: 'What undo or redo changed lights up for a moment, instead of an "Undo" message' },
+  { id: 'saved', label: 'Save check', title: 'A check on the tab says the image was saved, instead of a "Saved" message' },
 ], 'settings-action');
 
 async function init() {

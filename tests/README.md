@@ -36,6 +36,9 @@ is there again after closing the panel, changing tabs, splitting or clearing. Se
 `stability.test.mjs` covers editing bugs that lost work or put it in the wrong place:
 undo history, interrupted strokes, crop and text on rotated images, saving, autosave.
 
+`motion.test.mjs` covers the effects under ⚙ → Animations: when each one shows, where, and
+when the app uses words instead. Set `MOTION_SHOTS=<folder>` to also write screenshots.
+
 `tool-variations.test.mjs` covers right-clicking a tool: the menu, what is kept, and what
 each variation draws. Set `VARIATION_SHOTS=<folder>` to also write screenshots.
 
