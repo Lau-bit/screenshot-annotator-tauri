@@ -18,7 +18,8 @@ document.addEventListener('keydown', (e) => {
 const UNDO_LIMIT = 50;
 // Each step is a full-size picture (32 MB at 4K), so the count alone is no limit.
 const UNDO_BYTES = 768 * 1024 * 1024; // across all tabs
-const ERASE_RADIUS = 15;
+const ERASE_RADIUS = { small: 7, medium: 15, large: 40 };
+const HIGHLIGHT_ALPHA = 0.4;
 
 // Browsers refuse to back a canvas past a fixed edge/area budget (16384px per
 // side, 16384^2 total in Chromium/WebView2). Past it the 2D context silently
@@ -202,7 +203,7 @@ let appSettings = defaultAppSettings();
 let toastTimer;
 
 function defaultAppSettings() {
-  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true, strokeWidth: 6, snapLines: false, autoSaveEnabled: true };
+  return { squareAppCorners: false, measureOpacity: 0.9, measureDefaultScreenshot: true, autoCropToZoom: true, strokeWidth: 6, snapLines: false, toolVariations: toolVariations.normalize(), autoSaveEnabled: true };
 }
 
 // Shape/pen line thickness, in image pixels. Only the dropdown's values are
@@ -226,6 +227,7 @@ function normalizeAppSettings(settings) {
     autoCropToZoom: s.autoCropToZoom !== false,
     strokeWidth: normalizeStrokeWidth(s.strokeWidth),
     snapLines: s.snapLines === true,
+    toolVariations: toolVariations.normalize(s.toolVariations),
     autoSaveEnabled: s.autoSaveEnabled !== false,
   };
 }
@@ -237,6 +239,7 @@ function applyAppSettingsInputs() {
   updateAutoCropIndicator();
   strokeWidthSelect.value = String(appSettings.strokeWidth);
   snapLinesInput.checked = appSettings.snapLines;
+  toolVariations.show();
   settingMeasureDefaultScreenshot.checked = appSettings.measureDefaultScreenshot;
   settingMeasureOpacity.value = Math.round(appSettings.measureOpacity * 100);
   const scopeShot = appSettings.measureDefaultScreenshot;
@@ -541,36 +544,110 @@ function snapLine(editor, x1, y1, x2, y2) {
   return [x1, y1, x2, y2];
 }
 
+const isFilledVariation = () => ['filled', 'highlight'].includes(toolVariations.of(state.tool));
+
+// The dragged box of a rectangle or circle. A filled rectangle has no line to soften
+// its edge, so it goes on whole pixels: half a pixel would leave a faint rim.
+function shapeBox(x1, y1, x2, y2) {
+  if (state.tool === 'rect' && isFilledVariation()) [x1, y1, x2, y2] = [x1, y1, x2, y2].map(Math.round);
+  const [w, h] = [Math.abs(x2 - x1), Math.abs(y2 - y1)];
+  const radius = toolVariations.of(state.tool) === 'rounded' ? Math.min(w / 2, h / 2, Math.max(8, appSettings.strokeWidth * 2.5)) : 0;
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), w, h, radius };
+}
+
+// A line as its shaft and the triangles at its ends. The shaft stops inside a head,
+// so that its round end cannot show past the point.
+function lineParts(x1, y1, x2, y2) {
+  const variation = toolVariations.of('line');
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  const heads = [];
+  if (!length || !['arrow', 'double'].includes(variation)) return { shaft: [x1, y1, x2, y2], heads, length };
+  const [ux, uy] = [(x2 - x1) / length, (y2 - y1) / length];
+  const size = Math.min(Math.max(10, appSettings.strokeWidth * 4), length * (variation === 'double' ? 0.45 : 0.8));
+  const head = (x, y, dir) => { // dir: 1 = points along the line
+    const [bx, by] = [x - ux * size * dir, y - uy * size * dir];
+    const half = size * 0.48;
+    heads.push([x, y, bx - uy * half, by + ux * half, bx + uy * half, by - ux * half]);
+    return [x - ux * size * 0.7 * dir, y - uy * size * 0.7 * dir];
+  };
+  const end = head(x2, y2, 1);
+  const start = variation === 'double' ? head(x1, y1, -1) : [x1, y1];
+  return { shaft: [...start, ...end], heads, length };
+}
+
+const dashes = () => {
+  const unit = Math.max(2, appSettings.strokeWidth);
+  return [unit * 2, unit * 2.6]; // the round ends take one unit off each gap
+};
+
+// Returns false when there was nothing to draw: a click that fills no area.
 function drawShapePreview(editor, x1, y1, x2, y2) {
   const { ctx } = editor;
+  ctx.save();
   ctx.beginPath();
-  if (state.tool === 'rect') {
-    ctx.rect(x1, y1, x2 - x1, y2 - y1);
-    ctx.stroke();
-  } else if (state.tool === 'circle') {
-    const rx = Math.abs(x2 - x1) / 2;
-    const ry = Math.abs(y2 - y1) / 2;
-    const cx = x1 + (x2 - x1) / 2;
-    const cy = y1 + (y2 - y1) / 2;
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (state.tool === 'line') {
+  let drawn = true;
+  if (state.tool === 'line') {
     if (appSettings.snapLines) [x1, y1, x2, y2] = snapLine(editor, x1, y1, x2, y2);
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    const { shaft, heads, length } = lineParts(x1, y1, x2, y2);
+    if (toolVariations.of('line') === 'dashed') ctx.setLineDash(dashes());
+    drawn = length > 0 || toolVariations.of('line') === 'plain';
+    if (drawn) {
+      ctx.moveTo(shaft[0], shaft[1]);
+      ctx.lineTo(shaft[2], shaft[3]);
+      ctx.stroke();
+    }
+    for (const [ax, ay, bx, by, cx, cy] of heads) {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(cx, cy);
+      ctx.fill();
+    }
+  } else {
+    const { x, y, w, h, radius } = shapeBox(x1, y1, x2, y2);
+    if (state.tool === 'circle') ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    else if (radius) ctx.roundRect(x, y, w, h, radius);
+    else ctx.rect(x, y, w, h);
+    if (isFilledVariation()) {
+      if (toolVariations.of(state.tool) === 'highlight') ctx.globalAlpha = HIGHLIGHT_ALPHA;
+      ctx.fill();
+      drawn = w > 0 && h > 0;
+    } else ctx.stroke();
   }
+  ctx.restore();
+  return drawn;
 }
 
 // The same shape as an SVG element, for marks.settle. Null for a mere click.
 function shapeElement(editor, x1, y1, x2, y2) {
   if (Math.hypot(x2 - x1, y2 - y1) * editor.zoom < 3) return null;
-  const [x, y, w, h] = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)];
-  if (state.tool === 'rect') return { tag: 'rect', attrs: { x, y, width: w, height: h } };
+  if (state.tool === 'line') {
+    if (appSettings.snapLines) [x1, y1, x2, y2] = snapLine(editor, x1, y1, x2, y2);
+    const { shaft } = lineParts(x1, y1, x2, y2);
+    const attrs = { x1: shaft[0], y1: shaft[1], x2: shaft[2], y2: shaft[3] };
+    if (toolVariations.of('line') === 'dashed') attrs['stroke-dasharray'] = dashes().join(' ');
+    return { tag: 'line', attrs };
+  }
+  const { x, y, w, h, radius } = shapeBox(x1, y1, x2, y2);
+  if (state.tool === 'rect') return { tag: 'rect', attrs: { x, y, width: w, height: h, rx: radius } };
   if (state.tool === 'circle') return { tag: 'ellipse', attrs: { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 } };
-  if (state.tool !== 'line') return null;
-  if (appSettings.snapLines) [x1, y1, x2, y2] = snapLine(editor, x1, y1, x2, y2);
-  return { tag: 'line', attrs: { x1, y1, x2, y2 } };
+  return null;
+}
+
+// See-through ink would darken wherever two pieces of one stroke overlap, so the
+// whole stroke is drawn again as one line each time it grows.
+function drawHighlighterStroke(editor) {
+  const { ctx } = editor;
+  ctx.putImageData(editor.snapshot, 0, 0);
+  setupCtx(editor);
+  ctx.save();
+  ctx.globalAlpha = HIGHLIGHT_ALPHA;
+  ctx.lineWidth = Math.max(12, appSettings.strokeWidth * 3);
+  ctx.beginPath();
+  ctx.moveTo(...editor.strokePoints[0]);
+  for (const point of editor.strokePoints) ctx.lineTo(...point);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // An undo entry is the whole editable state of a version, not just its pixels.
@@ -904,13 +981,14 @@ function markVersionChanged(editor) {
 
 // Erases from the previous point to this one: a fast swipe reports few points.
 function eraseAtPoint(editor, x, y, fromX = x, fromY = y) {
+  const radius = ERASE_RADIUS[toolVariations.of('erase')];
   editor.ctx.save();
   editor.ctx.globalCompositeOperation = 'destination-out';
   editor.ctx.fillStyle = 'rgba(255,255,255,1)';
   editor.ctx.beginPath();
-  editor.ctx.arc(x, y, ERASE_RADIUS, 0, Math.PI * 2);
+  editor.ctx.arc(x, y, radius, 0, Math.PI * 2);
   editor.ctx.fill();
-  editor.ctx.lineWidth = ERASE_RADIUS * 2;
+  editor.ctx.lineWidth = radius * 2;
   editor.ctx.beginPath();
   editor.ctx.moveTo(fromX, fromY);
   editor.ctx.lineTo(x, y);
@@ -997,8 +1075,13 @@ function onCanvasMouseDown(editor, e) {
   }
 
   setupCtx(editor);
+  editor.strokePoints = null;
 
-  if (state.tool === 'draw') {
+  if (state.tool === 'draw' && toolVariations.of('draw') === 'highlighter') {
+    editor.snapshot = editor.ctx.getImageData(0, 0, editor.canvas.width, editor.canvas.height);
+    editor.strokePoints = [[x, y]];
+    drawHighlighterStroke(editor);
+  } else if (state.tool === 'draw') {
     editor.ctx.beginPath();
     editor.ctx.moveTo(x, y);
     editor.ctx.lineTo(x + 0.1, y);
@@ -1018,6 +1101,9 @@ function onCanvasMouseMove(editor, e) {
     eraseAtPoint(editor, x, y, editor.startX, editor.startY);
     editor.startX = x;
     editor.startY = y;
+  } else if (state.tool === 'draw' && editor.strokePoints) {
+    editor.strokePoints.push([x, y]);
+    drawHighlighterStroke(editor);
   } else if (state.tool === 'draw') {
     editor.ctx.lineTo(x, y);
     editor.ctx.stroke();
@@ -1046,14 +1132,18 @@ function finishDrawing(editor, e = null) {
       const { x, y } = getCanvasPos(editor, e);
       editor.ctx.putImageData(editor.snapshot, 0, 0);
       setupCtx(editor);
-      drawShapePreview(editor, editor.startX, editor.startY, x, y);
+      if (!drawShapePreview(editor, editor.startX, editor.startY, x, y)) {
+        editor.snapshot = editor.preActionSnapshot = null; // nothing to undo or save
+        return;
+      }
       const shape = shapeElement(editor, editor.startX, editor.startY, x, y);
-      if (shape) marks.settle(editor.canvasWrapper, editor.canvas, shape, { colour: state.color, width: appSettings.strokeWidth, zoom: editor.zoom });
+      const width = isFilledVariation() ? 0 : appSettings.strokeWidth; // a fill has no line
+      if (shape) marks.settle(editor.canvasWrapper, editor.canvas, shape, { colour: state.color, width, zoom: editor.zoom });
     }
-    editor.snapshot = null;
   } else {
     editor.ctx.closePath();
   }
+  editor.snapshot = editor.strokePoints = null;
 
   pushUndo(editor, editor.preActionSnapshot);
   editor.preActionSnapshot = null;
@@ -1071,16 +1161,38 @@ function commitText(editor) {
   pushVersionUndo(editor);
   setupCtx(editor);
   editor.ctx.font = textFont();
-  editor.ctx.strokeStyle = '#000';
-  editor.ctx.lineWidth = 1.5;
-  editor.ctx.lineJoin = 'miter';
-  editor.ctx.strokeText(val, editor.textClickX, editor.textClickY);
-  editor.ctx.fillStyle = state.color;
+  const variation = toolVariations.of('text');
+  if (variation === 'outlined') {
+    editor.ctx.strokeStyle = '#000';
+    editor.ctx.lineWidth = 1.5;
+    editor.ctx.lineJoin = 'miter';
+    editor.ctx.strokeText(val, editor.textClickX, editor.textClickY);
+  } else if (variation === 'box') {
+    const { width, fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = editor.ctx.measureText(val);
+    const pad = state.textSize * 0.3;
+    editor.ctx.beginPath();
+    editor.ctx.roundRect(editor.textClickX - pad, editor.textClickY - up, width + pad * 2, up + down, state.textSize * 0.2);
+    editor.ctx.fill();
+  }
+  editor.ctx.fillStyle = variation === 'box' ? inkOn(state.color) : state.color;
   editor.ctx.fillText(val, editor.textClickX, editor.textClickY);
   markVersionChanged(editor);
 }
 
 const textFont = () => `${state.textSize}px "Segoe UI", system-ui, sans-serif`;
+
+// Black or white, whichever reads better on this color.
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#000000' : '#ffffff';
+}
+
+// What is typed looks like what will be drawn.
+function colorTextInput(editor) {
+  const box = toolVariations.of('text') === 'box';
+  editor.textInput.style.color = box ? inkOn(state.color) : state.color;
+  editor.textInput.style.background = box ? state.color : '';
+}
 
 // Put the box where its text sits exactly where commitText will draw it.
 function placeTextInput(editor) {
@@ -1101,7 +1213,7 @@ function openTextInput(editor, e) {
   const { x, y } = getCanvasPos(editor, e);
   editor.textClickX = x;
   editor.textClickY = y;
-  editor.textInput.style.color = state.color;
+  colorTextInput(editor);
   editor.textInputWrapper.style.display = 'block';
   placeTextInput(editor);
   editor.textInput.value = '';
@@ -1617,7 +1729,8 @@ document.addEventListener('keydown', (e) => {
     redo();
   }
   if (key === 'escape') {
-    const menuOpen = settingsMenu.classList.contains('open') || scaleDropdown.classList.contains('open');
+    const menuOpen = settingsMenu.classList.contains('open') || scaleDropdown.classList.contains('open') || toolVariations.isOpen();
+    toolVariations.close({ refocus: true });
     setSettingsMenuOpen(false);
     setScaleMenuOpen(false);
     if (!menuOpen && state.tool === 'compare') selectTool(toolBeforePick);
@@ -1679,7 +1792,7 @@ function setColor(hex) {
   state.color = hex;
   colorPickerInput.value = hex;
   editors.forEach((editor) => {
-    if (editor.textInputWrapper.style.display !== 'none') editor.textInput.style.color = hex;
+    if (editor.textInputWrapper.style.display !== 'none') colorTextInput(editor);
   });
 }
 

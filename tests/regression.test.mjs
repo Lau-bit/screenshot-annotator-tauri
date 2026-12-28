@@ -827,6 +827,37 @@ describe('tool rows', () => {
     assert.notEqual(r.rect, r.circle);
   });
 
+  test('every tool is an icon with a name, works from it, and shows when it is on', async () => {
+    const r = await cdp.eval(`
+      const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const lum = (...colors) => { c.fillStyle = '#000'; c.fillRect(0, 0, 1, 1); for (const x of colors) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); }
+        return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+      const bar = getComputedStyle(document.getElementById('toolbar')).backgroundColor, bad = [];
+      const reads = (el, what) => { const [x, y] = [lum(bar, getComputedStyle(el).backgroundColor), lum(getComputedStyle(el.querySelector('.tool-icon')).color)];
+        if ((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) < 3) bad.push(what + ' cannot be read'); };
+      const click = (el) => el.querySelector('svg').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      const still = document.createElement('style'); still.textContent = '* { transition: none !important; }'; document.head.append(still);
+      selectTool('rect');
+      const tools = [...document.querySelectorAll('#toolbar .tool-btn')];
+      for (const b of tools) {
+        const name = b.dataset.tool;
+        if (!b.getAttribute('aria-label') || !b.title) bad.push(name + ' has no name');
+        if (!b.querySelector('svg').getBBox().width) bad.push(name + ' has no icon');
+        if (name !== 'rect') reads(b, name);
+        click(b);
+        if (state.tool !== name) bad.push(name + ' was not selected');
+        reads(b, name + ' selected');
+      }
+      selectTool('rect');
+      const snap = document.querySelector('.tool-snap'), off = getComputedStyle(snap).backgroundColor, was = snapLinesInput.checked;
+      click(snap);
+      if (appSettings.snapLines === was || getComputedStyle(snap).backgroundColor === off) bad.push('Snap did not switch');
+      click(snap);
+      still.remove();
+      return { count: tools.length, bad };`);
+    assert.deepEqual(r, { count: 8, bad: [] });
+  });
+
   // The rows used to run past the right edge below ~720px, hiding Split and Measure.
   // Both sides of each breakpoint in style.css, plus the minimum window size.
   for (const width of [600, 690, 691, 800, 801, 880, 881]) test(`nothing is cut off at ${width}px`, async () => {

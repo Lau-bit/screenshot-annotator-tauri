@@ -36,6 +36,9 @@ is there again after closing the panel, changing tabs, splitting or clearing. Se
 `stability.test.mjs` covers editing bugs that lost work or put it in the wrong place:
 undo history, interrupted strokes, crop and text on rotated images, saving, autosave.
 
+`tool-variations.test.mjs` covers right-clicking a tool: the menu, what is kept, and what
+each variation draws. Set `VARIATION_SHOTS=<folder>` to also write screenshots.
+
 The bridge is served as a same-origin file (`/__mock.js`), not inlined: the page
 ships a CSP with `script-src 'self'` that silently drops inline scripts.
 

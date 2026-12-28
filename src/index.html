@@ -26,6 +26,84 @@
       <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
       <path d="M8 2.7h4.7a1.6 1.6 0 0 1 1.6 1.6v7.4a1.6 1.6 0 0 1-1.6 1.6H8z" fill="currentColor" />
     </symbol>
+    <!-- The tool buttons: heavy marks, colored by kind in style.css -->
+    <symbol id="tool-rect" viewBox="0 0 16 16">
+      <rect x="2.2" y="3.2" width="11.6" height="9.6" fill="none" stroke="currentColor" stroke-width="2.4" />
+    </symbol>
+    <symbol id="tool-line" viewBox="0 0 16 16">
+      <path d="M2.8 13.2L13.2 2.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" />
+    </symbol>
+    <symbol id="tool-snap" viewBox="0 0 16 16">
+      <path d="M4 4.9v4.3a4 4 0 0 0 8 0V4.9M4 1.4v2.6M12 1.4v2.6" fill="none" stroke="currentColor" stroke-width="3" />
+    </symbol>
+    <symbol id="tool-draw" viewBox="0 0 16 16">
+      <path d="M2 11.5C4 3.8 6.3 4 7 8s2.8 4.4 7-3.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
+    </symbol>
+    <symbol id="tool-circle" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="2.4" />
+    </symbol>
+    <symbol id="tool-text" viewBox="0 0 16 16">
+      <path d="M2.4 3.7h11.2M8 3.7v10.2" fill="none" stroke="currentColor" stroke-width="2.8" />
+    </symbol>
+    <symbol id="tool-erase" viewBox="0 0 16 16">
+      <path d="M9.2 1.9l4.9 4.9-3.9 3.9-4.9-4.9zM4.4 6.7l4.9 4.9-2 2H4.7L1.8 10.7V9.3z" fill="currentColor" />
+      <path d="M10 13.4h3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    </symbol>
+    <symbol id="tool-pick" viewBox="0 0 16 16">
+      <path d="M9.2 4.6l2.2 2.2-6.2 6.2-3.2.9.9-3.2z" fill="currentColor" />
+      <path d="M7.6 3.8l4.6 4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      <path d="M10.8 5.2l1.5-1.5" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
+    </symbol>
+    <symbol id="tool-compare" viewBox="0 0 16 16">
+      <path d="M1.3 3h6.2v10H1.3z" fill="currentColor" />
+      <path d="M9.6 4h4.1v8H9.6z" fill="none" stroke="currentColor" stroke-width="2" />
+    </symbol>
+    <!-- Their variations; see tool-variations.js -->
+    <symbol id="tool-rect-filled" viewBox="0 0 16 16">
+      <rect x="1" y="2" width="14" height="12" fill="currentColor" />
+    </symbol>
+    <symbol id="tool-rect-highlight" viewBox="0 0 16 16">
+      <rect x="1" y="2" width="14" height="12" fill="currentColor" opacity="0.45" />
+      <path d="M3.6 6.2h8.8M3.6 9.8h5.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+    </symbol>
+    <symbol id="tool-rect-rounded" viewBox="0 0 16 16">
+      <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="3.6" fill="none" stroke="currentColor" stroke-width="2.4" />
+    </symbol>
+    <symbol id="tool-line-arrow" viewBox="0 0 16 16">
+      <path d="M2.8 13.2L10 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" />
+      <path d="M14.8 1.2l-2.2 8.6-6.4-6.4z" fill="currentColor" />
+    </symbol>
+    <symbol id="tool-line-double" viewBox="0 0 16 16">
+      <path d="M5 11l6-6" fill="none" stroke="currentColor" stroke-width="2.4" />
+      <path d="M15 1l-1.8 7.2-5.4-5.4zM1 15l1.8-7.2 5.4 5.4z" fill="currentColor" />
+    </symbol>
+    <symbol id="tool-line-dashed" viewBox="0 0 16 16">
+      <path d="M1.8 14.2L14.2 1.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-dasharray="4.3 2.3" />
+    </symbol>
+    <symbol id="tool-draw-highlighter" viewBox="0 0 16 16">
+      <path d="M4.5 8h7" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" opacity="0.4" />
+      <path d="M3.4 9.8C4.8 5.4 6.6 5.6 7.4 8s2.2 2.6 5.2-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+    </symbol>
+    <symbol id="tool-circle-filled" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6.6" fill="currentColor" />
+    </symbol>
+    <symbol id="tool-circle-highlight" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6.8" fill="currentColor" opacity="0.45" />
+      <path d="M4.2 6.4h7.6M4.2 9.8h5" fill="none" stroke="currentColor" stroke-width="1.8" />
+    </symbol>
+    <symbol id="tool-text-plain" viewBox="0 0 16 16">
+      <path d="M2.8 3.3h10.4M8 3.3v10.4" fill="none" stroke="currentColor" stroke-width="1.5" />
+    </symbol>
+    <symbol id="tool-text-box" viewBox="0 0 16 16">
+      <path fill-rule="evenodd" d="M2.6 1h10.8A1.6 1.6 0 0 1 15 2.6v10.8a1.6 1.6 0 0 1-1.6 1.6H2.6A1.6 1.6 0 0 1 1 13.4V2.6A1.6 1.6 0 0 1 2.6 1zM4 4v2.4h2.8v6h2.4v-6H12V4z" fill="currentColor" />
+    </symbol>
+    <symbol id="tool-erase-small" viewBox="0 0 16 16">
+      <use href="#tool-erase" x="0" y="0" width="16" height="16" transform="translate(3 3) scale(0.62)" />
+    </symbol>
+    <symbol id="tool-erase-large" viewBox="0 0 16 16">
+      <path d="M9.7.2l4.9 4.9-3.9 3.9-4.9-4.9zM4.9 5l4.9 4.9-1.6 1.6H4.8L2.3 9V7.6z" fill="currentColor" />
+      <path d="M1.4 14.2h13.2" fill="none" stroke="currentColor" stroke-width="3" />
+    </symbol>
   </svg>
 
   <!-- The window is undecorated (tauri.conf.json), so this strip IS the title bar.
@@ -116,15 +194,15 @@
   <div id="toolbar">
     <!-- The two most used tools come first and carry their own color. -->
     <div class="tool-group-main">
-      <button class="tool-btn tool-main active" data-tool="rect" title="Rectangle (non-filled)">Rect</button>
-      <button class="tool-btn tool-main" data-tool="line" title="Straight line">Line</button>
-      <label class="tool-snap" title="Snap lines to horizontal or vertical">
+      <button class="tool-btn tool-main active" data-tool="rect" title="Rectangle (non-filled)" aria-label="Rectangle"><svg class="tool-icon" aria-hidden="true"><use href="#tool-rect" /></svg></button>
+      <button class="tool-btn tool-main" data-tool="line" title="Straight line" aria-label="Line"><svg class="tool-icon" aria-hidden="true"><use href="#tool-line" /></svg></button>
+      <label class="tool-snap" title="Snap: keep lines horizontal or vertical">
         <input type="checkbox" id="snap-lines" aria-label="Snap lines to horizontal or vertical">
-        <span class="tool-snap-text">Snap</span>
+        <svg class="tool-icon" aria-hidden="true"><use href="#tool-snap" /></svg>
       </label>
     </div>
-    <button class="tool-btn" data-tool="draw" title="Freehand pen">Draw</button>
-    <button class="tool-btn" data-tool="circle" title="Circle (non-filled)">Circle</button>
+    <button class="tool-btn" data-tool="draw" title="Draw: freehand pen" aria-label="Draw"><svg class="tool-icon" aria-hidden="true"><use href="#tool-draw" /></svg></button>
+    <button class="tool-btn" data-tool="circle" title="Circle (non-filled)" aria-label="Circle"><svg class="tool-icon" aria-hidden="true"><use href="#tool-circle" /></svg></button>
     <select id="stroke-width-select" title="Line thickness (Rect, Line, Draw, Circle)">
       <option value="1">1 px</option>
       <option value="2">2 px</option>
@@ -134,7 +212,7 @@
       <option value="8">8 px</option>
       <option value="12">12 px</option>
     </select>
-    <button class="tool-btn" data-tool="text" title="Add text">Text</button>
+    <button class="tool-btn" data-tool="text" title="Add text" aria-label="Text"><svg class="tool-icon" aria-hidden="true"><use href="#tool-text" /></svg></button>
     <select id="text-size-select" title="Text size">
       <option value="14">14</option>
       <option value="18">18</option>
@@ -143,9 +221,9 @@
       <option value="48">48</option>
       <option value="64">64</option>
     </select>
-    <button class="tool-btn" data-tool="erase" title="Erase annotations (restores original)">Erase</button>
-    <button class="tool-btn tool-btn-icon" data-tool="pick" title="Color: click a pixel or drag over an area to read its colors" aria-label="Color"><svg class="icon" aria-hidden="true"><use href="#icon-pipette" /></svg></button>
-    <button class="tool-btn tool-btn-icon" data-tool="compare" title="Compare colors: click two pixels to see them next to each other" aria-label="Compare colors"><svg class="icon" aria-hidden="true"><use href="#icon-compare" /></svg></button>
+    <button class="tool-btn" data-tool="erase" title="Erase annotations (restores original)" aria-label="Erase"><svg class="tool-icon" aria-hidden="true"><use href="#tool-erase" /></svg></button>
+    <button class="tool-btn" data-tool="pick" title="Color: click a pixel or drag over an area to read its colors" aria-label="Color"><svg class="tool-icon" aria-hidden="true"><use href="#tool-pick" /></svg></button>
+    <button class="tool-btn" data-tool="compare" title="Compare colors: click two pixels to see them next to each other" aria-label="Compare colors"><svg class="tool-icon" aria-hidden="true"><use href="#tool-compare" /></svg></button>
 
     <div class="toolbar-divider"></div>
 
@@ -351,6 +429,7 @@
   <script src="api.js"></script>
   <script src="color-analysis.js"></script>
   <script src="marks.js"></script>
+  <script src="tool-variations.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

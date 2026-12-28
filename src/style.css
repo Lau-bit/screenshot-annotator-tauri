@@ -357,58 +357,108 @@ body.window-maximized .resize-grips { display: none; }
   flex-shrink: 0;
 }
 
-.tool-btn {
+/* A tool is an icon, named in its tooltip; its color says what kind it is. */
+.tool-btn,
+.tool-snap {
+  --kind: var(--main-tool); /* draws a shape */
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 26px;
+  padding: 0 9px;
+}
+.tool-btn[data-tool="text"] { --kind: #6cb6ff; }
+.tool-btn[data-tool="erase"] { --kind: #ff7b7b; }
+.tool-btn:is([data-tool="pick"], [data-tool="compare"]) { --kind: #5fd6a4; }
+.tool-icon { width: 16px; height: 16px; flex-shrink: 0; color: var(--kind); }
+
+.tool-btn {
   background: var(--control);
   border: 1px solid var(--control-border);
   color: var(--text);
-  font-size: 12px;
-  padding: 0 9px;
   border-radius: var(--radius);
   cursor: pointer;
   flex-shrink: 0;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 .tool-btn:hover { background: var(--control-hover); border-color: var(--control-border-hover); }
-.tool-btn.active {
-  border-color: var(--accent);
-  color: var(--s-text, #fff);
-  background: var(--accent-soft);
+/* In use: filled with its own color, the icon dark on it. */
+.tool-btn.active,
+.tool-btn.tool-main.active,
+.tool-snap:has(input:checked) {
+  background: var(--kind);
+  border-color: var(--kind);
+  color: var(--lens-ink, #221500);
 }
+:is(.tool-btn.active, .tool-snap:has(input:checked)) .tool-icon { color: inherit; }
 
-/* Rect and Line: one joined pair in amber, solid while selected. */
+/* A corner mark: a right-click offers variations. */
+.has-variations { position: relative; }
+.has-variations::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border: 2px solid;
+  border-color: transparent currentColor currentColor transparent;
+  opacity: 0.55;
+}
+#tool-menu {
+  position: fixed;
+  z-index: 85;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+#tool-menu[hidden] { display: none; }
+#tool-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#tool-menu button:hover,
+#tool-menu button:focus-visible { background: var(--control-hover); outline: none; }
+#tool-menu [aria-checked="true"],
+#tool-menu [aria-checked="true"]:is(:hover, :focus-visible) { background: var(--kind); color: var(--lens-ink, #221500); }
+#tool-menu [aria-checked="true"] .tool-icon { color: inherit; }
+
+/* Rect, Line and Snap: one joined group with an amber frame. */
 .tool-group-main { display: flex; flex-shrink: 0; margin-right: 4px; }
 .tool-btn.tool-main {
   background: var(--main-tool-soft);
   border-color: var(--main-tool-border);
   color: var(--main-tool-text);
-  font-weight: 600;
   padding: 0 10px;
 }
 .tool-group-main > * { border-radius: 0; }
 .tool-group-main > * + * { margin-left: -1px; }
 .tool-group-main > :first-child { border-radius: var(--radius) 0 0 var(--radius); }
 .tool-group-main > :last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-/* Belongs to Line, so it is the last segment of the same amber group. */
+/* Belongs to Line, so it is the last segment of the same group. A switch, not a tool:
+   the checkbox lies unseen over the whole segment. */
 .tool-snap {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
+  position: relative;
   border: 1px solid var(--main-tool-border);
   color: var(--main-tool-text);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 0 6px;
 }
-.tool-snap:hover { background: var(--main-tool-soft); border-color: var(--main-tool); }
-.tool-snap input { width: 13px; height: 13px; accent-color: var(--main-tool); cursor: pointer; }
-.tool-btn.tool-main:hover { background: color-mix(in srgb, var(--main-tool) 24%, transparent); border-color: var(--main-tool); }
-.tool-btn.tool-main.active {
-  background: var(--main-tool);
-  border-color: var(--main-tool);
-  color: var(--lens-ink, #221500);
-}
+.tool-snap input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tool-snap:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.tool-snap:not(:has(input:checked)):hover { background: var(--main-tool-soft); border-color: var(--main-tool); }
+.tool-btn.tool-main:not(.active):hover { background: color-mix(in srgb, var(--main-tool) 24%, transparent); border-color: var(--main-tool); }
 
 .toolbar-divider {
   width: 1px;
@@ -1162,8 +1212,6 @@ body.picking .crop-handle { visibility: hidden; }
 .pick-section { margin: 14px 0 4px; }
 
 .icon { width: 12px; height: 12px; flex-shrink: 0; }
-.tool-btn-icon { display: flex; align-items: center; padding: 0 7px; }
-.tool-btn-icon .icon { width: 15px; height: 15px; }
 
 /* The pipette marks everything in the panel that copies when clicked. */
 .pick-copy {
@@ -1348,7 +1396,8 @@ body.picking .crop-handle { visibility: hidden; }
 @media (max-width: 800px) {
   #toolbar { gap: 3px; padding: 0 6px; }
   #toolbar .toolbar-divider { margin: 0 3px; }
-  .tool-btn { padding: 0 5px; }
+  .tool-btn,
+  .tool-snap { padding: 0 5px; }
   .tool-btn.tool-main { padding: 0 8px; }
   .tool-group-main { margin-right: 2px; }
   .color-swatch,
@@ -1361,9 +1410,9 @@ body.picking .crop-handle { visibility: hidden; }
   #image-bar input[type="range"] { width: 64px; }
 }
 @media (max-width: 690px) {
-  .tool-btn { padding: 0 3px; }
+  .tool-btn,
+  .tool-snap { padding: 0 4px; }
   .tool-btn.tool-main { padding: 0 6px; }
-  .tool-snap-text { display: none; }
   #toolbar { gap: 2px; }
   .color-swatch,
   .custom-color-wrapper,
