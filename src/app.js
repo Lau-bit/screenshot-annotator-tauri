@@ -65,6 +65,7 @@ const state = {
 };
 
 const tabBar = document.getElementById('tab-bar');
+const btnNewTab = document.getElementById('btn-new-tab');
 const btnClearWorkspace = document.getElementById('btn-clear-workspace');
 const btnSettings = document.getElementById('btn-settings');
 const settingsMenu = document.getElementById('settings-menu');
@@ -102,7 +103,6 @@ const btnResetBrightness = document.getElementById('btn-reset-brightness');
 const btnResetContrast = document.getElementById('btn-reset-contrast');
 const btnMeasure = document.getElementById('btn-measure');
 const measureControls = document.getElementById('measure-controls');
-const tabSpacer = document.querySelector('.tab-spacer');
 const measureAxisButtons = document.querySelectorAll('.measure-axis');
 const btnMeasureBake = document.getElementById('btn-measure-bake');
 const btnMeasureReset = document.getElementById('btn-measure-reset');
@@ -1520,11 +1520,56 @@ function renderTabs() {
     }
 
     tab.addEventListener('click', () => switchFocusedEditorToVersion(i));
-    tabBar.insertBefore(tab, tabSpacer);
+    tabBar.insertBefore(tab, btnNewTab);
   });
+
+  // An empty pane beside open images is a tab too, for as long as it is in front.
+  if (focused.versionIndex < 0 && state.versions.length) {
+    const tab = document.createElement('div');
+    tab.className = 'tab tab-blank active';
+    tab.append(Object.assign(document.createElement('span'), { textContent: 'New' }));
+    if (tabToReturnTo(focused) >= 0) {
+      const closeBtn = Object.assign(document.createElement('span'), { className: 'tab-close', textContent: '×', title: 'Back to the previous tab' });
+      closeBtn.addEventListener('click', () => switchFocusedEditorToVersion(tabToReturnTo(activeEditor())));
+      tab.append(closeBtn);
+    }
+    tabBar.insertBefore(tab, btnNewTab);
+  }
 
   tabBar.scrollLeft = savedScroll;
 }
+
+// Where closing the empty tab leads: the tab it was opened from, or else the last
+// one that is free. -1 when the other pane has the only one.
+function tabToReturnTo(editor) {
+  const free = (i) => i >= 0 && !isVersionOpenInOtherEditor(editor, i);
+  const from = state.versions.findIndex((v) => v.id === editor.blankFromId);
+  return free(from) ? from : state.versions.findLastIndex((_, i) => free(i));
+}
+
+// An empty pane to start afresh in. Nothing is closed: the images stay in their
+// tabs, and what is pasted or drawn here becomes the next one. The empty tab itself
+// holds nothing, so it is gone once another tab is chosen.
+function openBlankTab() {
+  const editor = activeEditor();
+  if (editor.versionIndex < 0) return;
+  finishDrawing(editor);
+  saveVisibleEditorsToVersions();
+  editor.blankFromId = state.versions[editor.versionIndex].id;
+  clearEditor(editor);
+  state.activeVersion = -1;
+  document.body.style.cursor = ''; // a pan or turn that was under way
+  if (isPickTool()) selectTool(toolBeforePick); // its panel is about the picture
+  renderTabs();
+  updateActiveControls();
+  renderMeasure();
+  tabBar.querySelector('.tab-blank').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+btnNewTab.addEventListener('click', () => {
+  openBlankTab();
+  btnNewTab.blur(); // or a later Space would press it again
+});
 
 function switchFocusedEditorToVersion(idx) {
   const editor = activeEditor();
@@ -1727,6 +1772,10 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && (key === 'y' || (key === 'z' && e.shiftKey)) && !hasActiveTextInput()) {
     e.preventDefault();
     redo();
+  }
+  if (e.ctrlKey && key === 't' && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) openBlankTab();
   }
   if (key === 'escape') {
     const menuOpen = settingsMenu.classList.contains('open') || scaleDropdown.classList.contains('open') || toolVariations.isOpen();

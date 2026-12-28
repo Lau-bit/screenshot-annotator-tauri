@@ -232,6 +232,28 @@ body.window-maximized .resize-grips { display: none; }
   min-width: 8px;
 }
 
+.tab-blank { font-weight: 400; font-style: italic; scroll-margin-right: 110px; }
+.tab-blank .tab-close { font-style: normal; }
+
+/* Right after the last tab; it stays in reach when they no longer fit. */
+#btn-new-tab {
+  position: sticky;
+  right: 68px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  flex-shrink: 0;
+  border: none;
+  background: var(--panel);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+/* The measuring controls are pinned at that same place: then it stays with the tabs. */
+#tab-bar:has(#measure-controls:not([hidden])) #btn-new-tab { position: static; }
+#btn-new-tab svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+#btn-new-tab:hover { color: var(--text); background: var(--control); }
+
 #btn-clear-workspace {
   position: sticky;
   right: 34px;

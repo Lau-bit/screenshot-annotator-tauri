@@ -39,6 +39,9 @@ undo history, interrupted strokes, crop and text on rotated images, saving, auto
 `tool-variations.test.mjs` covers right-clicking a tool: the menu, what is kept, and what
 each variation draws. Set `VARIATION_SHOTS=<folder>` to also write screenshots.
 
+`new-tab.test.mjs` covers the + in the tab bar: the empty tab, and that nothing in the
+other tabs changes. Set `NEW_TAB_SHOTS=<folder>` to also write screenshots.
+
 The bridge is served as a same-origin file (`/__mock.js`), not inlined: the page
 ships a CSP with `script-src 'self'` that silently drops inline scripts.
 
