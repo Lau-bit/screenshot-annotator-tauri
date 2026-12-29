@@ -1548,7 +1548,19 @@ function redo() {
   showStep(editor, current, step, 'Redo');
 }
 
+// The mark of the tab in front slides over from the one before (animations.js). The tabs
+// are made anew at every change, also when only a name or a save mark is new: then the same
+// tab stays in front and nothing moves. The picture does not slide, so that two versions of
+// it can be compared by switching between them.
+let tabInFront = null;
 function renderTabs() {
+  const front = state.versions[activeEditor().versionIndex]?.id ?? 'blank';
+  if (front === tabInFront) return buildTabs();
+  tabInFront = front;
+  motion.segments([btnNewTab], buildTabs, '.tab.active');
+}
+
+function buildTabs() {
   // Full rebuild collapses scrollWidth to 0 mid-way, which resets scrollLeft;
   // save and restore it so wheel-scrolled tab position survives a re-render.
   const savedScroll = tabBar.scrollLeft;
@@ -3174,6 +3186,7 @@ motion.menu(document.getElementById('animation-menu'), [
   { id: 'ring', label: 'Size ring', title: 'A circle at the pointer shows how much the eraser or highlighter covers' },
   { id: 'undo', label: 'Undo flash', title: 'What undo or redo changed lights up for a moment, instead of an "Undo" message' },
   { id: 'saved', label: 'Save check', title: 'A check on the tab says the image was saved, instead of a "Saved" message' },
+  { id: 'selectors', label: 'Sliding tabs', title: 'The mark of the tab in front slides over to the one you open' },
 ], 'settings-action');
 
 async function init() {
@@ -3193,4 +3206,4 @@ async function init() {
   }
 }
 
-init();
+init().finally(motion.start); // what startup puts in place stands still

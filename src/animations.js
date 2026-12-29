@@ -3,6 +3,7 @@
 // copy. What only one app has lives beside its copy (stamp.js, mark-done.js,
 // tile-motion.js, marks.js, board-motion.js, idea-board's js/motion.js).
 // data-tooltips="off" on the script tag: this app shows no mouse tooltips.
+// data-colours="off": it has nothing that says "done", so no animation colour to pick.
 //
 // Everything runs through element.animate(): nothing is left behind in a class
 // or a style, so the resting look is the stylesheet's alone, animations on or off.
@@ -14,7 +15,7 @@
 'use strict';
 
 (() => {
-  const { prefix, tooltips } = document.currentScript.dataset;
+  const { prefix, tooltips, colours } = document.currentScript.dataset;
   // What a switch does, as a tooltip or, where there are none, for screen readers only.
   const explain = (button, text) => {
     if (!text) return;
@@ -113,7 +114,7 @@
 
   function mountSuccessCards() {
     const above = document.querySelector('#style-picker .style-link[data-kind="surface"]');
-    if (!above) return;
+    if (!above || colours === 'off') return;
     const grid = element('div', 'style-grid style-grid-success');
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', 'Animation colour');
@@ -145,6 +146,7 @@
 
   // ------------------------------------------------------------ the selectors
   const running = new WeakMap();
+  const SIDES = ['left', 'right', 'top', 'bottom'];
 
   function labelLeft(button) {
     const text = [...button.childNodes].find(n => n.nodeType === 3 && n.data.trim());
@@ -158,13 +160,16 @@
     const outer = group.getBoundingClientRect();
     const box = button.getBoundingClientRect();
     const look = getComputedStyle(button);
-    const left = box.left - outer.left - group.clientLeft;
+    // In the coordinates of what the group holds, which may be scrolled.
+    const left = box.left - outer.left - group.clientLeft + group.scrollLeft;
+    const top = box.top - outer.top - group.clientTop + group.scrollTop;
     return {
       left,
-      right: group.clientWidth - left - box.width,
+      top,
+      // clientWidth is a whole number and the group need not be: add what it was rounded by.
+      right: group.clientWidth + outer.width - group.offsetWidth - left - box.width,
+      bottom: group.clientHeight + outer.height - group.offsetHeight - top - box.height,
       look: {
-        top: `${box.top - outer.top - group.clientTop}px`,
-        height: `${box.height}px`,
         backgroundColor: look.backgroundColor,
         boxShadow: look.boxShadow,
         borderRadius: look.borderRadius,
@@ -172,21 +177,21 @@
     };
   }
 
-  function measure(group) {
-    const active = group.querySelector('button.active');
+  function measure(group, on) {
+    const active = group.querySelector(on);
     const from = active && highlightOf(group, active);
     // Switched again mid-slide: carry on from where the highlight is now.
     if (from && running.get(group)?.some(a => a.playState === 'running')) {
       const now = getComputedStyle(group, '::before');
-      from.left = parseFloat(now.left);
-      from.right = parseFloat(now.right);
+      for (const side of SIDES) from[side] = parseFloat(now[side]);
     }
-    const labels = [...group.querySelectorAll('button')].map(b => [b, labelLeft(b)]);
+    // data-still: a button that would travel over the others, and catch their clicks on the way.
+    const labels = [...group.querySelectorAll('button:not([data-still])')].map(b => [b, labelLeft(b)]);
     return { active, from, labels };
   }
 
-  function slideHighlight(group, before) {
-    const active = group.querySelector('button.active');
+  function slideHighlight(group, before, on) {
+    const active = group.querySelector(on);
     if (active === before.active) return;
     running.get(group)?.forEach(animation => animation.cancel());
     const animations = [];
@@ -199,16 +204,20 @@
     const to = active && highlightOf(group, active);
     const { look } = to || before.from;
     if (to && before.from) {
-      // The front edge goes first and the back edge catches up.
-      const rightward = to.left > before.from.left;
-      highlight({ left: [px(before.from.left), px(to.left)] }, { easing: rightward ? TRAIL : LEAD });
-      highlight({ right: [px(before.from.right), px(to.right)] }, { easing: rightward ? LEAD : TRAIL });
+      // The front edge goes first and the back edge catches up, sideways as well as up and down.
+      const ahead = { right: to.left > before.from.left, bottom: to.top > before.from.top };
+      ahead.left = !ahead.right;
+      ahead.top = !ahead.bottom;
+      for (const side of SIDES) {
+        highlight({ [side]: [px(before.from[side]), px(to[side])] }, { easing: ahead[side] ? LEAD : TRAIL });
+      }
       highlight([{ opacity: 1, ...look }, { opacity: 1, ...look }]);
     } else {
       // Lit from nothing, or put out (the panes toggle): grow or shrink in place.
       const box = to || before.from;
-      const wide = { ...look, left: px(box.left), right: px(box.right), opacity: 1 };
-      const thin = { ...look, left: px(box.left + 10), right: px(box.right + 10), opacity: 0 };
+      const upright = { top: px(box.top), bottom: px(box.bottom) };
+      const wide = { ...look, ...upright, left: px(box.left), right: px(box.right), opacity: 1 };
+      const thin = { ...look, ...upright, left: px(box.left + 10), right: px(box.right + 10), opacity: 0 };
       highlight(to ? [thin, wide] : [wide, thin], { duration: 200 });
     }
 
@@ -228,8 +237,8 @@
     running.set(group, animations);
   }
 
-  // Run `mutate`, which moves .active among `buttons`, and slide the highlight.
-  function segments(buttons, mutate) {
+  // Run `mutate`, which moves the mark `on` among `buttons`, and slide the highlight.
+  function segments(buttons, mutate, on = 'button.active') {
     const groups = new Set();
     if (live && isOn('selectors')) {
       for (const button of buttons) {
@@ -237,22 +246,42 @@
         if (group?.offsetParent) groups.add(group);
       }
     }
-    const before = [...groups].map(group => [group, measure(group)]);
+    const before = [...groups].map(group => [group, measure(group, on)]);
     mutate();
-    for (const [group, state] of before) slideHighlight(group, state);
+    for (const [group, state] of before) slideHighlight(group, state, on);
   }
 
-  // What a selector switched to comes in from that side: 1 = right, -1 = left.
+  const SLIDE_IN_MS = 240;
+
+  // Something moved to the right (or down) makes the box it scrolls in wider (or longer) than
+  // itself: no scrollbar for that moment, unless there was one already.
+  function holdStill(element, down) {
+    const overflow = down ? 'overflowY' : 'overflowX';
+    for (let box = element.parentElement; box; box = box.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(box)[overflow])) continue;
+      const fits = down ? box.scrollHeight <= box.clientHeight : box.scrollWidth <= box.clientWidth;
+      if (fits) box.animate({ [overflow]: ['hidden', 'hidden'] }, SLIDE_IN_MS);
+      return;
+    }
+  }
+
+  // What a selector switched to comes in from that side: 1 = right, -1 = left. From a list
+  // that stands upright, `down`: 1 = from below, -1 = from above.
   const sliding = new WeakMap();
-  function slide(element, direction) {
+  function slide(element, direction, down = false) {
     if (!live || !element || !direction || !isOn('selectors')) return;
     sliding.get(element)?.cancel();
     const x = 22 * Math.sign(direction);
+    if (x > 0) holdStill(element, down);
+    const past = `${Math.max(x, 0)}px`;
     sliding.set(element, element.animate([
-      // Clipped on the right, or it would lie over a panel standing beside it.
-      { opacity: 0, transform: `translateX(${x}px)`, clipPath: `inset(0 ${Math.max(x, 0)}px 0 0)` },
+      // Clipped on that side, or it would lie over a panel standing beside it.
+      {
+        opacity: 0, transform: down ? `translateY(${x}px)` : `translateX(${x}px)`,
+        clipPath: down ? `inset(0 0 ${past} 0)` : `inset(0 ${past} 0 0)`,
+      },
       { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0 0)' },
-    ], { duration: 240, easing: LEAD }));
+    ], { duration: SLIDE_IN_MS, easing: LEAD }));
   }
 
   // --------------------------------------------------------------- the pieces

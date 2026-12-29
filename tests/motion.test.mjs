@@ -257,3 +257,44 @@ test('saving uses words when the tab is out of sight, on failure, and with the c
   assert.equal(await checks(), '0');
   assert.equal(await toastNow(), 'Saved');
 });
+
+// The mark of the tab in front: where it is now against where its tab is, and what moves.
+const mark = (at) => cdp.eval(`
+  const bar = document.getElementById('tab-bar');
+  const moving = document.getAnimations().filter((a) => a.effect?.target === bar && a.effect.pseudoElement === '::before');
+  if (!moving.length) return { moving: 0 };
+  moving.forEach((a) => { a.pause(); a.currentTime = ${at}; });
+  const s = getComputedStyle(bar, '::before'), tab = bar.querySelector('.tab.active').getBoundingClientRect();
+  const left = bar.getBoundingClientRect().left + parseFloat(s.left) - bar.scrollLeft;
+  const off = { left: left - tab.left, right: left + parseFloat(s.width) - tab.right };
+  moving.forEach((a) => a.finish());
+  return { moving: moving.length, off: Math.max(Math.abs(off.left), Math.abs(off.right)) };`);
+const settled = () => cdp.eval("for (const a of document.getAnimations()) if (a.constructor.name === 'Animation') { try { a.finish(); } catch { a.cancel(); } }");
+
+test('the mark slides to the tab you open and lands on it exactly, also in a scrolled bar', async () => {
+  await cdp.eval("localStorage.removeItem('annotator:anim:selectors');");
+  await cdp.eval(`window.__mock.clipboardImage = (() => { ${makeImageJS(60, 40)} })(); for (let i = 0; i < 45; i++) await pasteFromClipboard();`);
+  await settled();
+  const last = await cdp.eval('return state.versions.length - 1;');
+  await cdp.eval(`switchFocusedEditorToVersion(${last - 1}); document.getElementById('tab-bar').scrollLeft = 1e6;`);
+  await settled();
+  assert.ok(await cdp.eval("return document.getElementById('tab-bar').scrollLeft;") > 0, 'the bar is scrolled');
+  await cdp.eval(`switchFocusedEditorToVersion(${last - 6});`);
+  const early = await mark(10);
+  assert.ok(early.off > 20, `on its way: ${JSON.stringify(early)}`);
+  await cdp.eval(`switchFocusedEditorToVersion(${last});`);
+  const landed = await mark(299.99);
+  assert.ok(landed.moving && landed.off < 0.05, `there: ${JSON.stringify(landed)}`);
+});
+
+test('tabs that are only drawn anew do not move, and neither does + over them', async () => {
+  await settled();
+  await cdp.eval('renderTabs();');
+  assert.equal((await mark(100)).moving, 0);
+  await cdp.eval('openBlankTab();');
+  assert.equal(await cdp.eval("return btnNewTab.getAnimations().length;"), 0);
+  await settled();
+  await cdp.eval("localStorage.setItem('annotator:anim:selectors', '0'); switchFocusedEditorToVersion(0);");
+  assert.equal((await mark(100)).moving, 0, 'switched off');
+  await cdp.eval("localStorage.removeItem('annotator:anim:selectors');");
+});
