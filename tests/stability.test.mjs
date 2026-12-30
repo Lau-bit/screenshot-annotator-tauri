@@ -85,7 +85,7 @@ describe('undo history', () => {
       const v = activeVersion();
       pushVersionUndo(); markVersionChanged(editors[0]); undo();
       const fire = (type, dx) => editors[0].canvas.dispatchEvent(new MouseEvent(type,
-        { bubbles: true, button: 0, ctrlKey: true, clientX: ${x} + 80 + dx, clientY: ${y} + dx }));
+        { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, ctrlKey: true, clientX: ${x} + 80 + dx, clientY: ${y} + dx }));
       fire('mousedown', 0); fire('mouseup', 0);
       const click = [v.undoStack.length, v.redoStack.length];
       fire('mousedown', 0); fire('mousemove', 40); fire('mousemove', 60); fire('mouseup', 60);

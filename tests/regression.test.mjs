@@ -236,7 +236,7 @@ describe('undo history covers the whole version state', () => {
       const at = (cx, cy) => ({ clientX: paneR.left + ed.panX + cx * ed.zoom,
                                 clientY: paneR.top + ed.panY + cy * ed.zoom, button: 0, bubbles: true });
       const draw = (a,b,c,d2) => { ed.canvas.dispatchEvent(new MouseEvent('mousedown', at(a,b)));
-                                   ed.canvas.dispatchEvent(new MouseEvent('mousemove', at(c,d2)));
+                                   ed.canvas.dispatchEvent(new MouseEvent('mousemove', { ...at(c,d2), buttons: 1 }));
                                    ed.canvas.dispatchEvent(new MouseEvent('mouseup', at(c,d2))); };
       draw(10,10,80,60);  const a = ink();
       draw(120,10,200,60); const b = ink();
@@ -776,6 +776,7 @@ describe('custom title bar', () => {
       const grip = document.querySelector('.resize-grip.corner-se');
       grip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
       document.getElementById('titlebar-close').click();
+      await new Promise((r) => setTimeout(r, 20));
       return {
         calls: window.__mock.calls.filter((c) => c.cmd.startsWith('window:'))
           .map((c) => c.cmd + (c.args ? ':' + c.args.direction : '')),

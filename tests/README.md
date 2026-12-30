@@ -48,7 +48,11 @@ other tabs changes. Set `NEW_TAB_SHOTS=<folder>` to also write screenshots.
 The bridge is served as a same-origin file (`/__mock.js`), not inlined: the page
 ships a CSP with `script-src 'self'` that silently drops inline scripts.
 
-## `npm run test:rust` — window geometry + data-URL guards
+`edges.test.mjs` covers what happens at the edges of an action: a turned picture and what
+of it can be seen, the crop frame, text that is still being typed when something else is
+clicked, a drag that is interrupted, and closing the window.
+
+## `npm run test:rust` — clipboard, window geometry + data-URL guards
 
 ```
 npm run test:rust     # cargo test --manifest-path src-tauri/Cargo.toml --lib
@@ -67,6 +71,10 @@ displays, which is exactly the case that breaks naive handling:
 
 Plus the Rust-side data-URL guards, so an empty or non-image payload can never
 reach `fs::write` as a 0-byte file.
+
+The clipboard tests run on a window station of their own, which has its own
+clipboard, so what you have copied is not touched. One of them copies 30 times
+beside a reader that opens the clipboard at every change, as clipboard managers do.
 
 ## Driving the real app
 

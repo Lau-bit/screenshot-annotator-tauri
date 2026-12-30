@@ -314,12 +314,25 @@ titlebarMaximize.addEventListener('click', async () => {
   await window.annotatorAPI.toggleMaximizeWindow();
   syncMaximizedState();
 });
-document.getElementById('titlebar-close').addEventListener('click', async () => {
-  // Let the last write finish, but not forever: the folder may be unreachable.
-  if (flushAutosave() || autosaveBusy) {
-    await Promise.race([autosaveQueue, new Promise((resolve) => setTimeout(resolve, 3000))]);
-  }
+document.getElementById('titlebar-close').addEventListener('click', () => {
   window.annotatorAPI.closeWindow();
+});
+
+// Every way to close comes through here: the button, Alt+F4, the taskbar. An error
+// must not get out, or the window would stay open.
+async function finishBeforeClosing() {
+  try {
+    saveVisibleEditorsToVersions();
+    // Let the last write finish, but not forever: the folder may be unreachable.
+    if (flushAutosave() || autosaveBusy) {
+      await Promise.race([autosaveQueue, new Promise((resolve) => setTimeout(resolve, 3000))]);
+    }
+  } catch (error) {
+    console.error('Failed to save before closing:', error);
+  }
+}
+Promise.resolve(window.annotatorAPI.onCloseRequested(finishBeforeClosing)).catch((error) => {
+  console.error('Failed to watch for the window closing:', error);
 });
 
 // A press on the strip goes to the OS as a window drag, so no click ever reaches
@@ -427,6 +440,8 @@ function ensureUniqueVisibleEditors() {
   }
 }
 
+const isTyping = (editor) => editor.textInputWrapper.style.display === 'block';
+
 function hasActiveTextInput() {
   return editors.some((editor) => document.activeElement === editor.textInput);
 }
@@ -449,7 +464,7 @@ function clearEditor(editor) {
   editor.panX = 0;
   editor.panY = 0;
   editor.viewAdjusted = false;
-  editor.isDrawing = false;
+  setDrawing(editor, false);
   editor.snapshot = null;
   editor.preActionSnapshot = null;
   editor.cropDragging = null;
@@ -679,11 +694,10 @@ function versionSnapshot(editor, v) {
 function restoreVersionSnapshot(editor, v, snap) {
   editor.ctx.putImageData(snap.image, 0, 0);
   v.annotationData = snap.image;
-  v.rotation = snap.rotation;
   v.brightness = snap.brightness;
   v.contrast = snap.contrast;
   applyBC(editor);
-  applyTransform(editor);
+  if (v.rotation !== snap.rotation) turnVersion(editor.versionIndex, snap.rotation);
 }
 
 // The part of the picture two snapshots differ in, in image pixels. Turning it or
@@ -758,10 +772,15 @@ function saveEditorCanvasToVersion(editor) {
 
 function saveVisibleEditorsToVersions() {
   // Whatever comes next may put another image in the pane, so a stroke still
-  // being drawn ends here, on the image it belongs to.
-  editors.forEach((editor) => finishDrawing(editor));
+  // being drawn, or text still being typed, ends here, on the image it belongs to.
+  editors.forEach((editor) => {
+    finishDrawing(editor);
+    commitText(editor);
+  });
   visibleEditors().forEach(saveEditorCanvasToVersion);
 }
+
+const rotationText = (degrees) => ((Math.round(degrees) % 360) + 360) % 360 + '°';
 
 function applyTransform(editor) {
   const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
@@ -775,7 +794,7 @@ function applyTransform(editor) {
   editor.canvasWrapper.style.setProperty('--inv-zoom', 1 / editor.zoom);
 
   if (editor === activeEditor()) {
-    rotationDisplay.textContent = Math.round(((rotation % 360) + 360) % 360) + '°';
+    rotationDisplay.textContent = rotationText(rotation);
     updateAutoCropIndicator();
   }
 
@@ -783,6 +802,15 @@ function applyTransform(editor) {
   // (renderMeasureEditor is a function declaration, hoisted, so this is safe here.)
   if (state.measure.on) renderMeasureEditor(editor);
   syncRing(editor);
+}
+
+// How much room the image takes at zoom 1, turned as it is.
+function turnedSize(editor) {
+  const { width, height } = editor.canvas;
+  const rad = (state.versions[editor.versionIndex]?.rotation || 0) * Math.PI / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  return { w: width * cos + height * sin, h: width * sin + height * cos };
 }
 
 // The zoom at which the image is fully shown along its tighter axis — exactly
@@ -795,7 +823,8 @@ function fitZoomFor(editor) {
   const availW = editor.pane.clientWidth;
   const availH = editor.pane.clientHeight;
   if (!availW || !availH || !editor.canvas.width || !editor.canvas.height) return null;
-  return Math.min(availW / editor.canvas.width, availH / editor.canvas.height);
+  const { w, h } = turnedSize(editor);
+  return Math.min(availW / w, availH / h);
 }
 
 function minZoomFor(editor) {
@@ -825,17 +854,21 @@ function fitToArea(editor) {
 // the ONLY constraint: at minimum zoom the image may still be pushed past the
 // pane edges, so an edge can be worked on without it sitting under a toolbar.
 function clampPan(editor) {
-  const imgW = editor.canvas.width * editor.zoom;
-  const imgH = editor.canvas.height * editor.zoom;
-  if (!imgW || !imgH) return;
-  const clampAxis = (pan, img, pane) => {
+  if (!editor.canvas.width || !editor.canvas.height) return;
+  const { w, h } = turnedSize(editor);
+  const clampAxis = (pan, size, turned, pane) => {
+    const img = turned * editor.zoom;
+    // It turns about its middle, so a turned image does not begin where its pan is.
+    const inset = (size - turned) * editor.zoom / 2;
     const over = Math.min(60, img);
-    return img >= pane
-      ? clamp(pan, pane - over - img, over)   // large: cover the pane, ±over margin
-      : clamp(pan, over - img, pane - over);  // small: free to leave, `over` stays
+    const start = pan + inset;
+    return (img >= pane
+      ? clamp(start, pane - over - img, over)    // large: cover the pane, ±over margin
+      : clamp(start, over - img, pane - over))   // small: free to leave, `over` stays
+      - inset;
   };
-  editor.panX = clampAxis(editor.panX, imgW, editor.pane.clientWidth);
-  editor.panY = clampAxis(editor.panY, imgH, editor.pane.clientHeight);
+  editor.panX = clampAxis(editor.panX, editor.canvas.width, w, editor.pane.clientWidth);
+  editor.panY = clampAxis(editor.panY, editor.canvas.height, h, editor.pane.clientHeight);
 }
 
 // A pane that grew (a resize, a DPI change, leaving split view) raises the floor
@@ -853,6 +886,30 @@ function clampView(editor) {
     editor.panY = paneH / 2 - canvasY * min;
   }
   clampPan(editor);
+}
+
+// After a turn the image needs another zoom to be seen whole. One that was shown whole
+// (`whole`: it was at minimum zoom) stays so; a closer view stays as close.
+function refitTurned(editor, whole) {
+  if (!editor.viewAdjusted) {
+    fitToArea(editor);
+    return;
+  }
+  const min = minZoomFor(editor);
+  if (whole || editor.zoom < min) {
+    editor.panX += editor.canvas.width * (editor.zoom - min) / 2; // its middle stays put
+    editor.panY += editor.canvas.height * (editor.zoom - min) / 2;
+    editor.zoom = min;
+  }
+  clampPan(editor);
+  applyTransform(editor);
+}
+
+function turnVersion(versionIndex, degrees) {
+  const shown = visibleEditors().filter((editor) => editor.versionIndex === versionIndex);
+  const whole = shown.map(atMinZoom);
+  state.versions[versionIndex].rotation = degrees;
+  shown.forEach((editor, i) => refitTurned(editor, whole[i]));
 }
 
 // The slice of the image, in image pixels, that the pane is showing right now —
@@ -980,7 +1037,7 @@ function updateActiveControls() {
   contrastSlider.value = v.contrast;
   brightnessValue.textContent = v.brightness;
   contrastValue.textContent = v.contrast;
-  rotationDisplay.textContent = Math.round(((v.rotation % 360) + 360) % 360) + '°';
+  rotationDisplay.textContent = rotationText(v.rotation);
 }
 
 function loadVersionToEditor(editor, v, { preserveView = false, fit = false } = {}) {
@@ -1097,12 +1154,21 @@ function onPaneMouseMove(editor, e) {
   onCanvasMouseMove(editor, e);
 }
 
+function setDrawing(editor, on) {
+  editor.isDrawing = on;
+  editor.pane.classList.toggle('drawing', on); // see style.css
+}
+
 function onCanvasMouseDown(editor, e) {
+  editor.textPress = false;
   focusEditor(editor);
   if (editor.versionIndex < 0) return;
   if (e.button !== 0) return;
   if (e.ctrlKey) return;
-  if (state.tool === 'text') return;
+  if (state.tool === 'text') {
+    editor.textPress = true;
+    return;
+  }
   if (state.tool === 'pick') {
     beginPick(editor, e);
     return;
@@ -1113,7 +1179,7 @@ function onCanvasMouseDown(editor, e) {
   }
 
   const { x, y } = getCanvasPos(editor, e);
-  editor.isDrawing = true;
+  setDrawing(editor, true);
   editor.startX = x;
   editor.startY = y;
   editor.preActionSnapshot = versionSnapshot(editor, state.versions[editor.versionIndex]);
@@ -1167,11 +1233,14 @@ function onCanvasMouseMove(editor, e) {
 
 function finishDrawing(editor, e = null) {
   if (!editor.isDrawing) return;
-  editor.isDrawing = false;
+  setDrawing(editor, false);
 
   if (state.tool === 'erase') {
-    pushUndo(editor, editor.preActionSnapshot);
+    const before = editor.preActionSnapshot;
     editor.preActionSnapshot = null;
+    // Where nothing was drawn there was nothing to erase, undo or save.
+    if (!changedRect(before, versionSnapshot(editor, state.versions[editor.versionIndex]))) return;
+    pushUndo(editor, before);
     markVersionChanged(editor);
     return;
   }
@@ -1204,6 +1273,7 @@ function onCanvasMouseLeave(editor) {
 }
 
 function commitText(editor) {
+  if (!isTyping(editor)) return;
   const val = editor.textInput.value.trim();
   editor.textInputWrapper.style.display = 'none';
   if (!val || editor.versionIndex < 0) return;
@@ -1259,6 +1329,7 @@ function placeTextInput(editor) {
 }
 
 function openTextInput(editor, e) {
+  commitText(editor); // the last one may still be open, with the focus in the size list
   const { x, y } = getCanvasPos(editor, e);
   editor.textClickX = x;
   editor.textClickY = y;
@@ -1273,6 +1344,7 @@ function attachEditorEvents(editor) {
   editor.pane.addEventListener('mousemove', (e) => onPaneMouseMove(editor, e));
   editor.pane.addEventListener('mousedown', (e) => {
     focusEditor(editor);
+    if (e.target === editor.textInput) return; // its own clicks and menu, no pan or turn
     if (e.button === 0 && !e.ctrlKey && editor.versionIndex < 0) {
       onEmptyPaneMouseDown(editor, e);
       return;
@@ -1310,6 +1382,7 @@ function attachEditorEvents(editor) {
   editor.pane.addEventListener('wheel', (e) => {
     if (editor.versionIndex < 0) return;
     e.preventDefault();
+    if (!e.deltaY) return; // a sideways wheel is no zoom
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
     const newZoom = clamp(editor.zoom * factor, minZoomFor(editor), 20);
     // A wheel that hits the floor changes nothing, so it must not count as the
@@ -1325,13 +1398,15 @@ function attachEditorEvents(editor) {
     editor.panY = mouseY - canvasY * newZoom;
     editor.viewAdjusted = true;
     clampPan(editor);
+    // A pan that is under way goes on from here, not from where it was before the zoom.
+    editor.panStartX = e.clientX - editor.panX;
+    editor.panStartY = e.clientY - editor.panY;
     applyTransform(editor);
   }, { passive: false });
 
-  editor.pane.addEventListener('contextmenu', (e) => e.preventDefault());
   editor.canvas.addEventListener('mousedown', (e) => onCanvasMouseDown(editor, e));
   editor.canvas.addEventListener('mousemove', (e) => onCanvasMouseMove(editor, e));
-  editor.canvas.addEventListener('mouseup', (e) => finishDrawing(editor, e));
+  editor.canvas.addEventListener('mouseup', (e) => { if (e.button === 0) finishDrawing(editor, e); });
   editor.canvas.addEventListener('mouseleave', () => onCanvasMouseLeave(editor));
   editor.canvas.addEventListener('mousemove', (e) => {
     const box = editor.pane.getBoundingClientRect();
@@ -1345,6 +1420,7 @@ function attachEditorEvents(editor) {
   editor.canvas.addEventListener('click', (e) => {
     focusEditor(editor);
     if (state.tool !== 'text' || editor.versionIndex < 0) return;
+    if (!editor.textPress) return; // the click that ends a Ctrl+drag
     openTextInput(editor, e);
   });
 
@@ -1356,12 +1432,14 @@ function attachEditorEvents(editor) {
     if (e.key === 'Escape') {
       editor.textInputWrapper.style.display = 'none';
     }
+    if (e.ctrlKey && e.key.toLowerCase() === 's') return; // Save takes the text along
     e.stopPropagation();
   });
 
   editor.textInput.addEventListener('blur', (e) => {
-    if (editor.textInputWrapper.style.display === 'none') return;
-    if (e.relatedTarget === textSizeSelect) return;
+    // Still the active element: another window came in front, and the typing goes on after.
+    if (document.activeElement === editor.textInput) return;
+    if (e.relatedTarget === textSizeSelect || e.relatedTarget === colorPickerInput) return;
     commitText(editor);
   });
 
@@ -1379,21 +1457,37 @@ function attachEditorEvents(editor) {
   editor.cropOverlay.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     focusEditor(editor);
-    const isHandle = e.target.classList.contains('crop-handle');
-    const mode = isHandle ? e.target.dataset.dir : 'move';
     editor.cropDragging = {
-      mode,
+      dir: e.target.dataset.dir, // only the handles take the mouse
       startMouseX: e.clientX,
       startMouseY: e.clientY,
       startFrame: { ...editor.cropFrame },
     };
-    document.body.style.cursor = isHandle ? getComputedStyle(e.target).cursor : 'move';
+    document.body.style.cursor = getComputedStyle(e.target).cursor;
     e.stopPropagation();
     e.preventDefault();
   });
 }
 
 editors.forEach(attachEditorEvents);
+
+// A release can go to another window, one that came in front during the drag. The first
+// move with nothing held then ends it, or the drag would go on without a button.
+document.addEventListener('mousemove', (e) => {
+  if (e.buttons) return;
+  const held = measureDrag || pickDrag || compareDrag || editors.some((editor) =>
+    editor.isDrawing || editor.isPanning || editor.isRotating || editor.textDragging || editor.cropDragging);
+  if (!held) return;
+  editors.forEach((editor) => {
+    finishDrawing(editor);
+    editor.isPanning = editor.isRotating = editor.textDragging = false;
+    editor.cropDragging = null;
+  });
+  if (measureDrag) endMeasureDrag();
+  pickDrag = compareDrag = null;
+  renderPickMarkers();
+  document.body.style.cursor = '';
+}, true);
 
 document.addEventListener('mousemove', (e) => {
   const rotating = editors.find((editor) => editor.isRotating);
@@ -1406,11 +1500,8 @@ document.addEventListener('mousemove', (e) => {
       e.clientY - rotating.rotateCenter.y,
       e.clientX - rotating.rotateCenter.x
     ) * 180 / Math.PI;
-    v.rotation = rotating.rotateStartAngle + (mouseAngle - rotating.rotateStartMouseAngle);
+    turnVersion(rotating.versionIndex, rotating.rotateStartAngle + (mouseAngle - rotating.rotateStartMouseAngle));
     markModified(v);
-    visibleEditors()
-      .filter((editor) => editor.versionIndex === rotating.versionIndex)
-      .forEach(applyTransform);
     updateActiveControls();
     return;
   }
@@ -1445,41 +1536,17 @@ document.addEventListener('mousemove', (e) => {
   const imgW = cropEditor.canvas.width;
   const imgH = cropEditor.canvas.height;
   const min = 10;
-  let { x, y, w, h } = sf;
-  const mode = cropEditor.cropDragging.mode;
+  const { dir } = cropEditor.cropDragging;
+  let [left, top, right, bottom] = [sf.x, sf.y, sf.x + sf.w, sf.y + sf.h];
 
-  if (mode === 'move') {
-    x = Math.max(0, Math.min(sf.x + dx, imgW - sf.w));
-    y = Math.max(0, Math.min(sf.y + dy, imgH - sf.h));
-  } else {
-    if (mode.includes('n')) {
-      const ny = sf.y + dy;
-      const nh = sf.h - dy;
-      if (nh >= min) { y = ny; h = nh; }
-    }
-    if (mode.includes('s')) {
-      const nh = sf.h + dy;
-      if (nh >= min) h = nh;
-    }
-    if (mode.includes('w')) {
-      const nx = sf.x + dx;
-      const nw = sf.w - dx;
-      if (nw >= min) { x = nx; w = nw; }
-    }
-    if (mode.includes('e')) {
-      const nw = sf.w + dx;
-      if (nw >= min) w = nw;
-    }
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
-    if (x + w > imgW) w = imgW - x;
-    if (y + h > imgH) h = imgH - y;
-    w = Math.max(min, w);
-    h = Math.max(min, h);
-  }
+  // Whole pixels: a frame between two of them would blur everything that is cropped.
+  if (dir.includes('n')) top = clamp(Math.round(top + dy), 0, bottom - min);
+  if (dir.includes('s')) bottom = clamp(Math.round(bottom + dy), Math.min(top + min, imgH), imgH);
+  if (dir.includes('w')) left = clamp(Math.round(left + dx), 0, right - min);
+  if (dir.includes('e')) right = clamp(Math.round(right + dx), Math.min(left + min, imgW), imgW);
 
-  cropEditor.cropFrame = { x, y, w, h };
-  state.versions[cropEditor.versionIndex].cropFrame = { x, y, w, h };
+  cropEditor.cropFrame = { x: left, y: top, w: right - left, h: bottom - top };
+  state.versions[cropEditor.versionIndex].cropFrame = { ...cropEditor.cropFrame };
   updateCropOverlayDOM(cropEditor);
 });
 
@@ -1655,6 +1722,7 @@ function switchFocusedEditorToVersion(idx) {
   }
   const prevW = editor.canvas.width;
   const prevH = editor.canvas.height;
+  const whole = atMinZoom(editor);
   saveVisibleEditorsToVersions();
   editor.versionIndex = idx;
   state.activeVersion = idx;
@@ -1664,6 +1732,7 @@ function switchFocusedEditorToVersion(idx) {
   // Fit on a size change; otherwise preserve the current zoom/pan.
   const sizeChanged = v.annotationData.width !== prevW || v.annotationData.height !== prevH;
   loadVersionToEditor(editor, v, { fit: sizeChanged });
+  if (!sizeChanged) refitTurned(editor, whole); // it may be turned another way
   renderTabs();
   updateActiveControls();
 }
@@ -1695,25 +1764,23 @@ function closeVersion(idx) {
   state.versions.splice(idx, 1);
   state.versions.forEach((v, i) => { v.name = String(i + 1); });
 
-  editors.forEach((editor) => {
-    const wasShown = editor.versionIndex === idx;
-    if (wasShown) {
-      editor.versionIndex = Math.min(idx, state.versions.length - 1);
-    } else if (editor.versionIndex > idx) {
-      editor.versionIndex -= 1;
-    }
-    if (wasShown && !editor.pane.hidden) {
-      loadVersionToEditor(editor, state.versions[editor.versionIndex], { fit: true });
-    }
+  const emptied = editors.filter((editor) => editor.versionIndex === idx);
+  emptied.forEach((editor) => { editor.versionIndex = -1; });
+  editors.forEach((editor) => { if (editor.versionIndex > idx) editor.versionIndex -= 1; });
+  // Its pane gets a neighbour that is not in the other pane, which keeps what it shows.
+  emptied.filter((editor) => !editor.pane.hidden).forEach((editor) => {
+    editor.versionIndex = firstAvailableVersionIndex(editor, Math.min(idx, state.versions.length - 1));
+    if (editor.versionIndex < 0) clearEditor(editor);
+    else loadVersionToEditor(editor, state.versions[editor.versionIndex], { fit: true });
   });
 
-  ensureUniqueVisibleEditors();
   state.activeVersion = activeEditor().versionIndex;
   renderTabs();
   updateActiveControls();
 }
 
 function clearWorkspace(showMessage = true) {
+  saveVisibleEditorsToVersions();
   flushAutosave();
   state.versions = [];
   state.activeVersion = -1;
@@ -1867,7 +1934,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey && key === 'c' && !hasActiveTextInput()) {
     e.preventDefault();
-    copyImage();
+    if (!e.repeat) copyImage();
   }
   if (e.ctrlKey && key === 's') {
     e.preventDefault();
@@ -1898,7 +1965,7 @@ function selectTool(tool) {
   });
   editors.forEach((editor) => {
     editor.canvas.style.cursor = tool === 'text' ? 'text' : 'crosshair';
-    if (tool !== 'text') editor.textInputWrapper.style.display = 'none';
+    if (tool !== 'text') commitText(editor);
     syncRing(editor);
   });
   syncPickPanel();
@@ -1916,9 +1983,7 @@ document.querySelectorAll('.tool-btn').forEach((btn) => {
 function setColor(hex) {
   state.color = hex;
   colorPickerInput.value = hex;
-  editors.forEach((editor) => {
-    if (editor.textInputWrapper.style.display !== 'none') colorTextInput(editor);
-  });
+  editors.filter(isTyping).forEach(colorTextInput);
 }
 
 function markColorActive(activeEl) {
@@ -1928,21 +1993,13 @@ function markColorActive(activeEl) {
 }
 
 document.querySelectorAll('.color-swatch').forEach((swatch) => {
-  swatch.addEventListener('mousedown', (e) => {
-    if (editors.some((editor) => editor.textInputWrapper.style.display !== 'none')) e.preventDefault();
-  });
+  swatch.addEventListener('mousedown', (e) => { if (editors.some(isTyping)) e.preventDefault(); });
   swatch.addEventListener('click', () => {
     setColor(swatch.dataset.color);
     markColorActive(swatch);
     btnCustomColor.style.color = swatch.dataset.color;
   });
 });
-
-btnCustomColor.addEventListener('mousedown', (e) => {
-  if (editors.some((editor) => editor.textInputWrapper.style.display !== 'none')) e.preventDefault();
-});
-
-btnCustomColor.addEventListener('click', () => colorPickerInput.click());
 
 // The browser closes the open colour popup on press, then the click that follows
 // opens it again. Note at press time that it was open and drop that click, so a
@@ -1962,9 +2019,9 @@ colorPickerInput.addEventListener('input', () => {
   btnCustomColor.style.color = colorPickerInput.value;
   markColorActive(null);
   btnCustomColor.classList.add('active');
-  const editor = activeEditor();
-  if (editor.textInputWrapper.style.display !== 'none') editor.textInput.focus();
 });
+// The popup has closed: back to the text that was being typed.
+colorPickerInput.addEventListener('change', () => editors.find(isTyping)?.textInput.focus());
 
 btnCustomColor.style.color = state.color;
 
@@ -1983,11 +2040,9 @@ strokeWidthSelect.addEventListener('change', async () => {
 
 textSizeSelect.addEventListener('change', () => {
   state.textSize = parseInt(textSizeSelect.value, 10);
-  editors.forEach((editor) => {
-    if (editor.textInputWrapper.style.display !== 'none') {
-      placeTextInput(editor);
-      editor.textInput.focus();
-    }
+  editors.filter(isTyping).forEach((editor) => {
+    placeTextInput(editor);
+    editor.textInput.focus();
   });
 });
 
@@ -2069,35 +2124,26 @@ btnRotateCW.addEventListener('click', () => {
   const v = activeVersion();
   if (!v) return;
   pushVersionUndo();
-  v.rotation = ((v.rotation + 90) % 360 + 360) % 360;
+  turnVersion(activeEditor().versionIndex, ((v.rotation + 90) % 360 + 360) % 360);
   markModified(v);
-  refreshEditorsForVersion(activeEditor().versionIndex);
-  visibleEditors()
-    .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
-    .forEach(applyTransform);
+  updateActiveControls();
 });
 
 btnRotateCCW.addEventListener('click', () => {
   const v = activeVersion();
   if (!v) return;
   pushVersionUndo();
-  v.rotation = ((v.rotation - 90) % 360 + 360) % 360;
+  turnVersion(activeEditor().versionIndex, ((v.rotation - 90) % 360 + 360) % 360);
   markModified(v);
-  refreshEditorsForVersion(activeEditor().versionIndex);
-  visibleEditors()
-    .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
-    .forEach(applyTransform);
+  updateActiveControls();
 });
 
 btnResetRotation.addEventListener('click', () => {
   const v = activeVersion();
   if (!v) return;
   pushVersionUndo();
-  v.rotation = 0;
+  turnVersion(activeEditor().versionIndex, 0);
   markModified(v);
-  visibleEditors()
-    .filter((editor) => editor.versionIndex === activeEditor().versionIndex)
-    .forEach(applyTransform);
   updateActiveControls();
 });
 
@@ -2192,6 +2238,17 @@ function autoTimestamp() {
   return `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
 }
 
+// Never the same name twice: two images can be saved within one second, and the
+// second would take the place of the first.
+const givenNames = new Set();
+function newFileName(kind, number) {
+  const stem = `${kind}_${autoTimestamp()}_${number}`;
+  let name = `${stem}.png`;
+  for (let n = 2; givenNames.has(name); n++) name = `${stem}-${n}.png`;
+  givenNames.add(name);
+  return name;
+}
+
 function joinPath(folder, name) {
   return folder.replace(/[\\/]+$/, '') + '/' + name;
 }
@@ -2252,7 +2309,9 @@ async function save() {
   if (!filePath) {
     const folder = await ensureSaveFolder();
     if (!folder) return;
-    savedName = `screenshot_${autoTimestamp()}_${number}.png`;
+    // Kept on the image, so that a second Ctrl+S during the first writes the same file.
+    v.newFileName ??= newFileName('screenshot', number);
+    savedName = v.newFileName;
     filePath = joinPath(folder, savedName);
   }
 
@@ -2293,7 +2352,7 @@ function flushAutosave() {
     const index = state.versions.indexOf(v);
     // The whole image, whatever crop frame it has.
     const out = renderOutput({ versionIndex: index, cropFrame: { w: 0, h: 0 }, canvas: v.baseImageData }).canvas;
-    v.autosaveName ??= `autosave_${autoTimestamp()}_${index + 1}.png`;
+    v.autosaveName ??= newFileName('autosave', index + 1);
     autosaveBusy++;
     autosaveQueue = autosaveQueue.then(() => writeAutosave(v, out)).catch((error) => {
       console.error('Autosave failed:', error);
@@ -2636,7 +2695,12 @@ document.addEventListener('mouseup', () => {
   if (!measureDrag) return;
   if (measureDrag.type === 'refmove' && !measureDrag.moved) {
     addMeasureMarker(measureDrag.start.fx, measureDrag.start.fy);
-  } else if (measureDrag.type === 'mark' && measureDrag.moved) {
+  }
+  endMeasureDrag();
+});
+
+function endMeasureDrag() {
+  if (measureDrag.type === 'mark' && measureDrag.moved) {
     // Only reorder + re-render if the marker was actually dragged; a plain click
     // must leave the DOM intact so a following dblclick can delete it.
     state.measure.hMarks.sort((a, b) => a - b);
@@ -2644,15 +2708,17 @@ document.addEventListener('mouseup', () => {
     renderMeasure();
   }
   measureDrag = null;
-});
+}
 
 function drawMeasureLabel(ctx, text, x, y) {
+  ctx.save(); // the guides drawn after it are not black
   ctx.strokeStyle = '#000';
   ctx.lineWidth = 3;
   ctx.lineJoin = 'round';
   ctx.strokeText(text, x, y);
   ctx.fillStyle = state.color;
   ctx.fillText(text, x, y);
+  ctx.restore();
 }
 
 function bakeMeasure() {
@@ -2674,6 +2740,10 @@ function bakeMeasure() {
 
   const ctx = editor.ctx;
   ctx.save();
+  // The guides are level on screen, also over a turned image: turn them back in it.
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-state.versions[editor.versionIndex].rotation * Math.PI / 180);
+  ctx.translate(-W / 2, -H / 2);
   ctx.strokeStyle = state.color;
   ctx.lineWidth = 2;
   ctx.lineCap = 'butt';

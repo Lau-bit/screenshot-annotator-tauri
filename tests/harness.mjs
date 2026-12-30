@@ -72,7 +72,9 @@ window.__TAURI__ = {
       const rec = (name, args) => window.__mock.calls.push({ cmd: 'window:' + name, args });
       return {
         minimize: async () => rec('minimize'),
-        close: async () => rec('close'),
+        // As in Tauri: the page's handler runs first, whoever asked, then the window goes.
+        close: async () => { await window.__mock.closeRequested?.(); rec('close'); },
+        onCloseRequested: async (cb) => { window.__mock.closeRequested = cb; return () => {}; },
         toggleMaximize: async () => {
           rec('toggleMaximize');
           window.__mock.maximized = !window.__mock.maximized;

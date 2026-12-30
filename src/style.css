@@ -784,6 +784,9 @@ kbd {
   pointer-events: all;
 }
 
+/* A stroke goes on across what lies over the picture; it would end there otherwise. */
+.editor-pane.drawing :is(.crop-handle, .m-ref, .m-ref *) { pointer-events: none; }
+
 .crop-handle[data-dir="nw"] { top: -5px; left: -5px; cursor: nw-resize; }
 .crop-handle[data-dir="n"]  { top: -5px; left: calc(50% - 5px); cursor: n-resize; }
 .crop-handle[data-dir="ne"] { top: -5px; right: -5px; cursor: ne-resize; }

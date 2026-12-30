@@ -14,6 +14,8 @@ window.annotatorAPI = {
   minimizeWindow: () => currentWindow()?.minimize(),
   toggleMaximizeWindow: () => currentWindow()?.toggleMaximize(),
   closeWindow: () => currentWindow()?.close(),
+  // Runs before the window closes, however it was asked to; Tauri closes it after.
+  onCloseRequested: (callback) => currentWindow()?.onCloseRequested(callback),
   isWindowMaximized: () => currentWindow()?.isMaximized() ?? Promise.resolve(false),
   onWindowResized: (callback) => currentWindow()?.onResized(() => callback()),
   // Hands the press to the OS, which runs its own resize loop (snapping and the

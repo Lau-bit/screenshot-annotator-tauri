@@ -48,7 +48,7 @@ if (mode === 'export') {
   const tabs = [];
   for (let i = 0; i < count; i++) {
     tabs.push(JSON.parse(await page.run(`(async () => {${PACK} const v = state.versions[${i}];
-      const plain = Object.fromEntries(Object.entries(v).filter(([k, x]) => k !== 'id' && (x === null || typeof x !== 'object')));
+      const plain = Object.fromEntries(Object.entries(v).filter(([k, x]) => k !== 'id' && (x === null || typeof x !== 'object' || k === 'cropFrame')));
       return JSON.stringify({ plain, base: await pack(v.baseImageData), annot: await pack(v.annotationData), undo: await all(v.undoStack, step), redo: await all(v.redoStack, step) }); })()`)));
   }
   const saved = { active: await page.run('state.activeVersion'), sums: JSON.parse(await page.run(SUMS)), tabs };

@@ -99,8 +99,8 @@ const drawn = await evaluate(`
   const stroke = (tool, x1, y1, x2, y2) => {
     state.tool = tool;
     ed.canvas.dispatchEvent(new MouseEvent('mousedown', at(x1, y1)));
-    ed.canvas.dispatchEvent(new MouseEvent('mousemove', at((x1+x2)/2, (y1+y2)/2)));
-    ed.canvas.dispatchEvent(new MouseEvent('mousemove', at(x2, y2)));
+    ed.canvas.dispatchEvent(new MouseEvent('mousemove', { ...at((x1+x2)/2, (y1+y2)/2), buttons: 1 }));
+    ed.canvas.dispatchEvent(new MouseEvent('mousemove', { ...at(x2, y2), buttons: 1 }));
     ed.canvas.dispatchEvent(new MouseEvent('mouseup', at(x2, y2)));
   };
   const ink = () => { const d = ed.ctx.getImageData(0,0,ed.canvas.width,ed.canvas.height).data;

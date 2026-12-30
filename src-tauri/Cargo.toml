@@ -13,7 +13,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-arboard = "3.6"
 base64 = "0.22"
 clipboard-win = "5.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "tiff"] }
@@ -23,3 +22,11 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm"] }
+
+[dev-dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_StationsAndDesktops",
+  "Win32_UI_WindowsAndMessaging",
+] }

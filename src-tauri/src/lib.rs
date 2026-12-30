@@ -1,23 +1,22 @@
+mod clipboard;
 mod shared_style;
 
-use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose, Engine as _};
-#[cfg(target_os = "windows")]
-use clipboard_win::Getter;
-use image::DynamicImage;
-#[cfg(target_os = "windows")]
-use image::{codecs::bmp::BmpDecoder, ImageDecoder};
-use image::{codecs::png::PngEncoder, ColorType, ImageEncoder, ImageReader};
+use image::{
+    codecs::png::PngEncoder, metadata::Orientation, ColorType, DynamicImage, ImageDecoder,
+    ImageEncoder, ImageReader,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
-    borrow::Cow,
     fs,
     io::Cursor,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow, WindowEvent,
+};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 
@@ -406,7 +405,7 @@ fn png_data_url_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<String
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(rgba, width, height, ColorType::Rgba8.into())
-        .map_err(|error| format!("Failed to encode clipboard image: {error}"))?;
+        .map_err(|error| format!("Failed to encode image: {error}"))?;
     Ok(format!(
         "data:image/png;base64,{}",
         general_purpose::STANDARD.encode(png)
@@ -445,73 +444,31 @@ fn decodes_as_image(bytes: &[u8]) -> bool {
         .is_some()
 }
 
-fn data_url_from_clipboard_image(image: ImageData<'_>) -> Option<String> {
-    let width = u32::try_from(image.width).ok()?;
-    let height = u32::try_from(image.height).ok()?;
-    png_data_url_from_rgba(width, height, &image.bytes).ok()
-}
-
 fn data_url_from_decoded_image(decoded: DynamicImage) -> Option<String> {
     let image = decoded.to_rgba8();
     png_data_url_from_rgba(image.width(), image.height(), &image).ok()
 }
 
-#[cfg(target_os = "windows")]
-fn data_url_from_dib(dib: Vec<u8>) -> Option<String> {
-    let decoder = BmpDecoder::new_without_file_header(Cursor::new(dib)).ok()?;
-    let _ = decoder.dimensions();
-    data_url_from_decoded_image(DynamicImage::from_decoder(decoder).ok()?)
-}
-
-#[cfg(target_os = "windows")]
-fn data_url_from_bmp(bmp: Vec<u8>) -> Option<String> {
-    let decoded = ImageReader::new(Cursor::new(bmp))
+/// Decode an image file the right way up: a phone stores a photo as the sensor saw it and
+/// notes beside it how it was held.
+fn decode_upright(bytes: Vec<u8>) -> Option<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
-        .decode()
+        .into_decoder()
         .ok()?;
-    data_url_from_decoded_image(decoded)
-}
-
-#[cfg(target_os = "windows")]
-fn read_clipboard_image_windows_fallback() -> Option<String> {
-    let _clipboard = clipboard_win::Clipboard::new().ok()?;
-
-    let mut data = Vec::new();
-
-    if clipboard_win::is_format_avail(clipboard_win::formats::CF_DIB)
-        && clipboard_win::raw::get_vec(clipboard_win::formats::CF_DIB, &mut data).is_ok()
-    {
-        if let Some(data_url) = data_url_from_dib(data) {
-            return Some(data_url);
-        }
-    }
-
-    data = Vec::new();
-    if clipboard_win::formats::Bitmap
-        .read_clipboard(&mut data)
-        .is_ok()
-    {
-        return data_url_from_bmp(data);
-    }
-
-    None
-}
-
-#[cfg(not(target_os = "windows"))]
-fn read_clipboard_image_windows_fallback() -> Option<String> {
-    None
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
 }
 
 // The image commands are `async` so they run off the main thread. Decoding a 4K
 // PNG there froze the window for as long as it took.
 #[tauri::command(async)]
-fn read_clipboard_image() -> Option<String> {
-    Clipboard::new()
-        .ok()
-        .and_then(|mut clipboard| clipboard.get_image().ok())
-        .and_then(data_url_from_clipboard_image)
-        .or_else(read_clipboard_image_windows_fallback)
+fn read_clipboard_image(window: WebviewWindow) -> Option<String> {
+    let owner = window.hwnd().ok()?.0 as isize;
+    data_url_from_decoded_image(clipboard::read(owner)?)
 }
 
 /// Read any image the frontend names — the path comes from the open dialog, so
@@ -522,44 +479,15 @@ fn read_clipboard_image() -> Option<String> {
 /// therefore validates.
 #[tauri::command(async)]
 fn read_image_file(file_path: String) -> Option<String> {
-    let bytes = fs::read(file_path).ok()?;
-    let decoded = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
-    data_url_from_decoded_image(decoded)
+    data_url_from_decoded_image(decode_upright(fs::read(file_path).ok()?)?)
 }
 
 #[tauri::command(async)]
-fn write_clipboard_image(data_url: String) -> bool {
-    let Ok(bytes) = decode_data_url(&data_url) else {
+fn write_clipboard_image(window: WebviewWindow, data_url: String) -> bool {
+    let (Ok(png), Ok(owner)) = (decode_data_url(&data_url), window.hwnd()) else {
         return false;
     };
-    let Ok(decoded) = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .and_then(|reader| reader.decode().map_err(std::io::Error::other))
-    else {
-        return false;
-    };
-
-    let image = decoded.to_rgba8();
-    let Ok(width) = usize::try_from(image.width()) else {
-        return false;
-    };
-    let Ok(height) = usize::try_from(image.height()) else {
-        return false;
-    };
-
-    Clipboard::new()
-        .and_then(|mut clipboard| {
-            clipboard.set_image(ImageData {
-                width,
-                height,
-                bytes: Cow::Owned(image.into_raw()),
-            })
-        })
-        .is_ok()
+    clipboard::write_png(owner.0 as isize, &png)
 }
 
 #[tauri::command(async)]
@@ -695,6 +623,18 @@ pub fn run() {
             Ok(())
         })
         .plugin(shared_style::init())
+        .on_window_event(|_, event| {
+            // The page finishes its autosave and closes the window itself (app.js,
+            // finishBeforeClosing: 3 s at most). One that hangs must not keep it open.
+            // The thread must not touch the window: once that is gone, a call to it never
+            // returns, and the process would stay behind unseen and lock its own exe.
+            if let WindowEvent::CloseRequested { .. } = event {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(6));
+                    std::process::exit(0);
+                });
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             shared_style::shared_style_pick,
             ensure_folder,
@@ -856,6 +796,18 @@ mod tests {
         let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
         let bytes = decode_data_url(url).expect("valid png must decode");
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn a_photo_taken_sideways_opens_upright() {
+        // One EXIF entry, orientation 6: turn it a quarter to the right to view it.
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut jpeg = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        encoder.set_exif_metadata(exif.to_vec()).unwrap();
+        encoder.write_image(&[128; 40 * 20 * 3], 40, 20, ColorType::Rgb8.into()).unwrap();
+        let image = decode_upright(jpeg).unwrap();
+        assert_eq!((image.width(), image.height()), (20, 40));
     }
 
     #[test]
