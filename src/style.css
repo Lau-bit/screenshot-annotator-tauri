@@ -568,9 +568,8 @@ body.window-maximized .resize-grips { display: none; }
 /* ── Image bar ────────────────────────────────────────────────────────── */
 
 #image-bar {
-  height: 34px;
+  height: 33px;
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   padding: 0 8px;
@@ -636,6 +635,9 @@ input[type="range"] {
   flex: 1;
   overflow: hidden;
   background: var(--s-bg, #121214);
+  /* Stronger than the lines between the tool rows: a dark screenshot scrolled up
+     to this edge would otherwise look like part of the toolbar. */
+  border-top: 2px solid var(--control-border-hover);
   position: relative;
   display: flex;
   min-height: 0;
