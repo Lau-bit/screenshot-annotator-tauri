@@ -22,6 +22,10 @@
       <path d="M7.3 3.9l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
       <path d="M10.4 5.6l2-2" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" />
     </symbol>
+    <symbol id="icon-copied" viewBox="0 0 12 12">
+      <rect x="1.7" y="1.9" width="8.6" height="9.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3" />
+      <path d="M3.8.6h4.4v2.9H3.8zM3.6 5.3h4.8v1.2H3.6zM3.6 7.9h4.8v1.2H3.6z" fill="currentColor" />
+    </symbol>
     <symbol id="icon-compare" viewBox="0 0 16 16">
       <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
       <path d="M8 2.7h4.7a1.6 1.6 0 0 1 1.6 1.6v7.4a1.6 1.6 0 0 1-1.6 1.6H8z" fill="currentColor" />
@@ -402,7 +406,7 @@
           <li role="option" class="scale-option" data-value="0.25">25%</li>
         </ul>
       </div>
-      <button id="btn-copy-image">Copy Image</button>
+      <button id="btn-copy-image"><span>Copy Image</span><span class="copied-now">✓ In clipboard</span><span class="copied-before">Copy again</span></button>
     </div>
   </div>
 
@@ -432,5 +436,7 @@
   <script src="marks.js"></script>
   <script src="tool-variations.js"></script>
   <script src="app.js"></script>
+  <script src="abc-test.js"></script>
+  <script src="copied-abc.js"></script>
 </body>
 </html>

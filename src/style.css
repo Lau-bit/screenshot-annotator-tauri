@@ -751,6 +751,72 @@ kbd {
   stroke-linecap: round;
 }
 
+/* ── Already copied ───────────────────────────────────────────────────── */
+/* data-copied is set by showCopied (app.js): now, before or empty. Which of the looks
+   are on is the ABC test's (copied-abc.js). */
+
+.tab-copied, .copied-mark, .copied-label, .copied-now, .copied-before { display: none; }
+
+/* All three texts lie in one place, so the button is always as wide as the longest. */
+[data-copied-look~="button"] #btn-copy-image { display: inline-grid; place-items: center; }
+[data-copied-look~="button"] #btn-copy-image > span { display: block; grid-area: 1 / 1; visibility: hidden; }
+[data-copied-look~="button"] #btn-copy-image[data-copied=""] > :first-child,
+[data-copied-look~="button"] #btn-copy-image:not([data-copied]) > :first-child,
+[data-copied-look~="button"] #btn-copy-image[data-copied="now"] > .copied-now,
+[data-copied-look~="button"] #btn-copy-image[data-copied="before"] > .copied-before { visibility: visible; }
+[data-copied-look~="button"] #bottom-bar #btn-copy-image[data-copied="now"] {
+  background: color-mix(in srgb, var(--success, #8fce7e) 14%, var(--panel));
+  border-color: var(--success, #8fce7e);
+  color: var(--success, #8fce7e);
+}
+[data-copied-look~="button"] #bottom-bar #btn-copy-image[data-copied="now"]:hover {
+  background: color-mix(in srgb, var(--success, #8fce7e) 24%, var(--panel));
+}
+
+[data-copied-look~="tab"] .tab[data-copied="now"] .tab-copied,
+[data-copied-look~="tab"] .tab[data-copied="before"] .tab-copied { display: grid; }
+.tab-copied { color: var(--success, #8fce7e); }
+.tab[data-copied="before"] .tab-copied { color: var(--s-dim, #8c8c96); }
+.tab-copied svg { width: 12px; height: 12px; }
+
+/* As large as what was copied, without the zoom, like .crop-overlay below. */
+[data-copied-look~="corners"] .copied-mark:not([hidden]) { display: block; }
+.copied-mark {
+  position: absolute;
+  z-index: 2;
+  width: calc(var(--w, 0px) / var(--inv-zoom, 1));
+  height: calc(var(--h, 0px) / var(--inv-zoom, 1));
+  transform: scale(var(--inv-zoom, 1));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+/* The brackets, and a wider dark pair under them, so they show on any picture. */
+.copied-mark::before, .copied-mark::after {
+  --reach: 34px;
+  --arm: linear-gradient(#000 0 0) no-repeat;
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border: 4px solid var(--success, #8fce7e);
+  mask: var(--arm) 0 0 / var(--reach) var(--reach), var(--arm) 100% 0 / var(--reach) var(--reach),
+    var(--arm) 0 100% / var(--reach) var(--reach), var(--arm) 100% 100% / var(--reach) var(--reach);
+}
+.copied-mark::before { --reach: 37px; inset: 7.5px; border: 7px solid rgba(0, 0, 0, 0.75); }
+
+[data-copied-look~="label"] .editor-pane[data-copied="now"] .copied-label { display: block; }
+.copied-label {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 5;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.8);
+  color: var(--success, #8fce7e);
+  font-weight: 600;
+  pointer-events: none;
+}
+
 /* ── Crop overlay ─────────────────────────────────────────────────────── */
 
 .crop-overlay {

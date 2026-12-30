@@ -23,7 +23,9 @@ window.annotatorAPI = {
   startResizeDragging: (direction) => currentWindow()?.startResizeDragging(direction),
   readClipboardImage: () => invoke('read_clipboard_image'),
   readImageFile: (filePath) => invoke('read_image_file', { filePath }),
+  // The clipboard's number right after it, or null when it failed; see clipboard_number.
   writeClipboardImage: (dataURL) => invoke('write_clipboard_image', { dataUrl: dataURL }),
+  clipboardNumber: () => invoke('clipboard_number'),
   saveFile: (opts) => invoke('save_file', { filePath: opts.path, dataUrl: opts.dataURL }),
   saveFileAs: async ({ dataURL, defaultName }) => {
     const filePath = await dialog.save({

@@ -34,7 +34,7 @@ async function put(run, saved) {
   }
   await run(`(() => { state.versions.splice(0, state.versions.length, ...window.__carried); delete window.__carried;
     const editor = editors[0]; focusEditor(editor); editor.versionIndex = ${saved.active}; state.activeVersion = ${saved.active};
-    loadVersionToEditor(editor, state.versions[${saved.active}], { fit: true }); renderTabs(); updateActiveControls(); return 0; })()`);
+    loadVersionToEditor(editor, state.versions[${saved.active}], { fit: true }); renderTabs(); updateActiveControls(); checkClipboard(); return 0; })()`);
   const now = JSON.parse(await run(SUMS));
   const same = JSON.stringify(now) === JSON.stringify(saved.sums);
   console.log(same ? 'every pixel and undo step is the same' : 'DIFFERENT', '| tabs:', await run(`[...document.querySelectorAll('.tab')].map((t) => t.firstChild.textContent + (t.classList.contains('active') ? '*' : '')).join(' ')`));
@@ -48,7 +48,7 @@ if (mode === 'export') {
   const tabs = [];
   for (let i = 0; i < count; i++) {
     tabs.push(JSON.parse(await page.run(`(async () => {${PACK} const v = state.versions[${i}];
-      const plain = Object.fromEntries(Object.entries(v).filter(([k, x]) => k !== 'id' && (x === null || typeof x !== 'object' || k === 'cropFrame')));
+      const plain = Object.fromEntries(Object.entries(v).filter(([k, x]) => k !== 'id' && (x === null || typeof x !== 'object' || k === 'cropFrame' || k === 'copied')));
       return JSON.stringify({ plain, base: await pack(v.baseImageData), annot: await pack(v.annotationData), undo: await all(v.undoStack, step), redo: await all(v.redoStack, step) }); })()`)));
   }
   const saved = { active: await page.run('state.activeVersion'), sums: JSON.parse(await page.run(SUMS)), tabs };

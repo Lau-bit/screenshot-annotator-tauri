@@ -47,6 +47,8 @@ pub fn write_png(owner: isize, png: &[u8]) -> bool {
         && raw::set_without_clear(CF_DIBV5, &dib).is_ok()
 }
 
+pub use raw::seq_num as number;
+
 pub fn read(owner: isize) -> Option<DynamicImage> {
     let png_format = raw::register_format("PNG").map_or(0, |format| format.get());
     let found: Vec<(u32, Vec<u8>)> = {
@@ -238,13 +240,22 @@ mod tests {
             done.store(true, Ordering::Relaxed);
             assert_eq!(landed, 30);
         });
+        // Reading it, also in a form Windows has to make first, is not a change.
+        let copied = number();
+        assert!(copied.is_some());
         assert_eq!(read(owner as isize).unwrap().to_rgba8(), picture);
+        {
+            let _opened = open(owner as isize).unwrap();
+            raw::get_vec(CF_DIB, &mut Vec::new()).unwrap();
+        }
+        assert_eq!(number(), copied);
 
         // Without the PNG, as a browser may leave it.
         {
             let _opened = open(owner as isize).unwrap();
             raw::set(CF_DIBV5, &v5_dib(&picture)).unwrap();
         }
+        assert_ne!(number(), copied);
         assert_eq!(read(owner as isize).unwrap().to_rgba8(), picture);
     }
 }

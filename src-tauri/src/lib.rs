@@ -1,3 +1,4 @@
+mod abc_test;
 mod clipboard;
 mod shared_style;
 
@@ -11,6 +12,7 @@ use serde_json::{Map, Value};
 use std::{
     fs,
     io::Cursor,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -482,12 +484,19 @@ fn read_image_file(file_path: String) -> Option<String> {
     data_url_from_decoded_image(decode_upright(fs::read(file_path).ok()?)?)
 }
 
+/// The clipboard's number right after it, or nothing when the copy failed.
 #[tauri::command(async)]
-fn write_clipboard_image(window: WebviewWindow, data_url: String) -> bool {
-    let (Ok(png), Ok(owner)) = (decode_data_url(&data_url), window.hwnd()) else {
-        return false;
-    };
-    clipboard::write_png(owner.0 as isize, &png)
+fn write_clipboard_image(window: WebviewWindow, data_url: String) -> Option<NonZeroU32> {
+    let png = decode_data_url(&data_url).ok()?;
+    let owner = window.hwnd().ok()?.0 as isize;
+    clipboard::write_png(owner, &png).then(clipboard::number)?
+}
+
+/// Goes up at every change of the clipboard, whichever program made it. Reading it does
+/// not open the clipboard, so it is in nobody's way.
+#[tauri::command]
+fn clipboard_number() -> Option<NonZeroU32> {
+    clipboard::number()
 }
 
 #[tauri::command(async)]
@@ -623,6 +632,7 @@ pub fn run() {
             Ok(())
         })
         .plugin(shared_style::init())
+        .plugin(abc_test::init())
         .on_window_event(|_, event| {
             // The page finishes its autosave and closes the window itself (app.js,
             // finishBeforeClosing: 3 s at most). One that hangs must not keep it open.
@@ -637,6 +647,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             shared_style::shared_style_pick,
+            clipboard_number,
             ensure_folder,
             get_default_save_folder,
             get_settings,

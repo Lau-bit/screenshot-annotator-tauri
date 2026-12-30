@@ -45,6 +45,10 @@ each variation draws. Set `VARIATION_SHOTS=<folder>` to also write screenshots.
 `new-tab.test.mjs` covers the + in the tab bar: the empty tab, and that nothing in the
 other tabs changes. Set `NEW_TAB_SHOTS=<folder>` to also write screenshots.
 
+`copied.test.mjs` covers the sign that an image is already in the clipboard: when it goes on,
+and that an edit, another crop, another part in view or another program's copy takes it off. Set
+`COPIED_SHOTS=<folder>` to also write screenshots.
+
 The bridge is served as a same-origin file (`/__mock.js`), not inlined: the page
 ships a CSP with `script-src 'self'` that silently drops inline scripts.
 

@@ -166,6 +166,10 @@ function makeEditor(index, ids) {
     editor.canvasWrapper.append(marker);
     return marker;
   });
+  // Around what was copied of the picture, and in words in the corner of the pane.
+  editor.copiedMark = Object.assign(document.createElement('div'), { className: 'copied-mark', hidden: true });
+  editor.canvasWrapper.append(editor.copiedMark);
+  editor.pane.append(Object.assign(document.createElement('div'), { className: 'copied-label', textContent: '✓ In clipboard' }));
   editor.baseCtx = getCtx(editor.baseCanvas);
   editor.ctx = getCtx(editor.canvas);
   return editor;
@@ -688,6 +692,7 @@ function versionSnapshot(editor, v) {
     rotation: v.rotation,
     brightness: v.brightness,
     contrast: v.contrast,
+    edit: v.edit,
   };
 }
 
@@ -797,6 +802,7 @@ function applyTransform(editor) {
     rotationDisplay.textContent = rotationText(rotation);
     updateAutoCropIndicator();
   }
+  showCopied();
 
   // Keep the image-anchored measure overlay glued to the image as it pans/zooms.
   // (renderMeasureEditor is a function declaration, hoisted, so this is safe here.)
@@ -1071,9 +1077,15 @@ function refreshEditorsForVersion(versionIndex, exceptEditor = null) {
   updateActiveControls();
 }
 
-function markModified(v) {
+// Every state of a picture has a number of its own, and undo goes back to the old one.
+// They count on from the clock, so that tabs carried over a restart keep theirs apart.
+let lastEdit = Date.now();
+
+function markModified(v, edit = ++lastEdit) {
   v.modified = true;
+  v.edit = edit;
   scheduleAutosave(v);
+  showCopied();
 }
 
 function markVersionChanged(editor) {
@@ -1547,6 +1559,7 @@ document.addEventListener('mousemove', (e) => {
 
   cropEditor.cropFrame = { x: left, y: top, w: right - left, h: bottom - top };
   state.versions[cropEditor.versionIndex].cropFrame = { ...cropEditor.cropFrame };
+  showCopied();
   updateCropOverlayDOM(cropEditor);
 });
 
@@ -1594,7 +1607,7 @@ function undo() {
   v.redoStack.push(current);
   const step = v.undoStack.pop();
   restoreVersionSnapshot(editor, v, step);
-  markModified(v);
+  markModified(v, step.edit);
   refreshEditorsForVersion(editor.versionIndex, editor);
   showStep(editor, current, step, 'Undo');
 }
@@ -1610,7 +1623,7 @@ function redo() {
   v.undoStack.push(current);
   const step = v.redoStack.pop();
   restoreVersionSnapshot(editor, v, step);
-  markModified(v);
+  markModified(v, step.edit);
   refreshEditorsForVersion(editor.versionIndex, editor);
   showStep(editor, current, step, 'Redo');
 }
@@ -1648,6 +1661,7 @@ function buildTabs() {
     nameSpan.textContent = String(i + 1);
     if (v.saveMark) nameSpan.append(v.saveMark);
     tab.appendChild(nameSpan);
+    tab.insertAdjacentHTML('beforeend', '<span class="tab-copied"><svg aria-hidden="true"><use href="#icon-copied" /></svg></span>');
 
     if (i > 0) {
       const closeBtn = document.createElement('span');
@@ -1678,6 +1692,7 @@ function buildTabs() {
     tabBar.insertBefore(tab, btnNewTab);
   }
 
+  showCopied();
   tabBar.scrollLeft = savedScroll;
 }
 
@@ -1754,6 +1769,8 @@ function makeVersion(baseImageData, annotationData, filePath = null) {
     undoStack: [],
     redoStack: [],
     comparePair: null, // the last Compare pair with a color from this image
+    edit: ++lastEdit,
+    copied: null, // what of it was last copied, see copiedState
   };
 }
 
@@ -2147,13 +2164,8 @@ btnResetRotation.addEventListener('click', () => {
   updateActiveControls();
 });
 
-// Draws the image as it leaves the app: crop, rotation, brightness, annotations.
-function renderOutput(editor, scale = 1, { autoCrop = false } = {}) {
-  const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
-  if (!v) return null;
-
-  const baseTmp = imageDataToCanvas(v.baseImageData);
-  const annTmp = imageDataToCanvas(v.annotationData);
+// The part of the image that leaves the app, in image pixels.
+function outputRect(editor, v, autoCrop) {
   const fullW = v.baseImageData.width;
   const fullH = v.baseImageData.height;
   let crop = currentCropRect(editor);
@@ -2174,6 +2186,17 @@ function renderOutput(editor, scale = 1, { autoCrop = false } = {}) {
   const y = Math.max(0, Math.min(crop.y, fullH - 1));
   const w = Math.max(1, Math.min(crop.w, fullW - x));
   const h = Math.max(1, Math.min(crop.h, fullH - y));
+  return { x, y, w, h, cropped };
+}
+
+// Draws the image as it leaves the app: crop, rotation, brightness, annotations.
+function renderOutput(editor, scale = 1, { autoCrop = false } = {}) {
+  const v = editor.versionIndex >= 0 ? state.versions[editor.versionIndex] : null;
+  if (!v) return null;
+
+  const baseTmp = imageDataToCanvas(v.baseImageData);
+  const annTmp = imageDataToCanvas(v.annotationData);
+  const { x, y, w, h, cropped } = outputRect(editor, v, autoCrop);
   const rad = v.rotation * Math.PI / 180;
   const cos = Math.abs(Math.cos(rad));
   const sin = Math.abs(Math.sin(rad));
@@ -2414,14 +2437,90 @@ async function copyImage() {
     return;
   }
   const { versionIndex } = editor;
-  const ok = await window.annotatorAPI.writeClipboardImage(out.dataURL);
-  if (!ok) {
+  const v = state.versions[versionIndex];
+  const copied = { edit: v.edit, frame: frameOf(v), rect: out.rect };
+  const number = await window.annotatorAPI.writeClipboardImage(out.dataURL);
+  if (!number) {
     showToast('Copy failed');
     return;
   }
+  v.copied = { ...copied, number };
+  heardClipboard(number);
   // The shutter says it was copied; words only for what it cannot show.
   const shown = editor.versionIndex === versionIndex && marks.shutter(editor.canvasWrapper, out.rect, editor.zoom);
   if (out.note || !shown) showToast(out.note ? `Copied — ${out.note}` : 'Copied to clipboard');
+}
+
+/* ── Already copied ─────────────────────────────────────────────────────── */
+// Shown for as long as it is true: until the picture is changed, or anything else is
+// copied in any program. Windows counts every change of the clipboard, so the number
+// from right after a copy tells whether that copy is still in there.
+
+const CLIPBOARD_CHECK = 1000; // ms, and only while an image of this app is in there
+let clipboardNumber = 0; // the latest heard of
+let clipboardTimer = 0;
+
+function heardClipboard(number) {
+  clipboardNumber = Math.max(clipboardNumber, number); // an answer can arrive late
+  showCopied();
+  clearTimeout(clipboardTimer);
+  if (state.versions.some((v) => v.copied?.number === clipboardNumber)) {
+    clipboardTimer = setTimeout(checkClipboard, CLIPBOARD_CHECK);
+  }
+}
+
+async function checkClipboard() {
+  clearTimeout(clipboardTimer);
+  heardClipboard(await window.annotatorAPI.clipboardNumber());
+}
+window.addEventListener('focus', checkClipboard);
+
+const frameOf = (v) => (v.cropFrame?.w > 0 && v.cropFrame.h > 0 ? { ...v.cropFrame }
+  : { x: 0, y: 0, w: v.baseImageData.width, h: v.baseImageData.height });
+
+// 'now': the clipboard holds the image as it is. 'before': it was copied as it is, but
+// something else has been copied since. '': never copied, or changed after it.
+function copiedState(v) {
+  if (!v?.copied || v.copied.edit !== v.edit) return '';
+  const [was, is] = [v.copied.frame, frameOf(v)];
+  if (['x', 'y', 'w', 'h'].some((side) => was[side] !== is[side])) return '';
+  return v.copied.number === clipboardNumber ? 'now' : 'before';
+}
+
+// The same for what Copy would take in this pane. A zoomed-in copy took only what was in
+// view: once another part is in view, that is not copied yet. Hardly moved is not moved.
+function copiedInView(editor) {
+  const v = state.versions[editor.versionIndex];
+  const copied = copiedState(v);
+  if (!copied) return '';
+  const [was, next] = [v.copied.rect, outputRect(editor, v, autoCropActive(editor))];
+  const slack = Math.max(next.w, next.h) * 0.02;
+  const inside = next.x >= was.x - slack && next.y >= was.y - slack
+    && next.x + next.w <= was.x + was.w + slack && next.y + next.h <= was.y + was.h + slack;
+  return inside ? copied : '';
+}
+
+const COPIED_WORDS = { now: 'In the clipboard', before: 'Copied before; the clipboard holds something else now', '': '' };
+
+function showCopied() {
+  const tabs = tabBar.querySelectorAll('.tab:not(.tab-blank)');
+  state.versions.forEach((v, i) => {
+    if (!tabs[i]) return;
+    tabs[i].dataset.copied = copiedState(v);
+    tabs[i].querySelector('.tab-copied').title = COPIED_WORDS[tabs[i].dataset.copied];
+  });
+  for (const editor of editors) {
+    const v = state.versions[editor.versionIndex];
+    editor.pane.dataset.copied = copiedInView(editor);
+    editor.copiedMark.hidden = copiedState(v) !== 'now';
+    if (editor.copiedMark.hidden) continue;
+    const { x, y, w, h } = v.copied.rect;
+    Object.assign(editor.copiedMark.style, { left: `${x}px`, top: `${y}px` });
+    editor.copiedMark.style.setProperty('--w', `${w}px`);
+    editor.copiedMark.style.setProperty('--h', `${h}px`);
+  }
+  btnCopyImage.dataset.copied = activeEditor().pane.dataset.copied;
+  btnCopyImage.title = COPIED_WORDS[btnCopyImage.dataset.copied];
 }
 
 btnSave.addEventListener('click', save);

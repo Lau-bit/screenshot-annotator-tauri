@@ -34,6 +34,7 @@ window.__mock = {
   dialogResult: null,
   files: {},
   clipboardImage: null,
+  clipboardNumber: 100,
   setHandler(name, fn) { this.handlers[name] = fn; },
   reset() { this.calls = []; this.handlers = {}; this.dialogResult = null; this.files = {}; },
   callsTo(name) { return this.calls.filter((c) => c.cmd === name); },
@@ -46,7 +47,10 @@ window.__TAURI__ = {
       if (h) return h(args);
       switch (cmd) {
         case 'read_clipboard_image': return window.__mock.clipboardImage;
-        case 'write_clipboard_image': return true;
+        // Windows counts every change of the clipboard; setting clipboardNumber higher
+        // stands for another program that copied something.
+        case 'write_clipboard_image': return ++window.__mock.clipboardNumber;
+        case 'clipboard_number': return window.__mock.clipboardNumber;
         case 'save_file':
           window.__mock.files[args.filePath] = args.dataUrl;
           return true;
