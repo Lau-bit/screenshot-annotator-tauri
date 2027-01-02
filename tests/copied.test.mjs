@@ -158,7 +158,7 @@ test('the mark lies round what was copied', async () => {
   for (const o of off) assert.ok(Math.abs(o) < 1, String(off));
 });
 
-test('the border is orange while it is in the clipboard, zoomed in the frame round the view too', async () => {
+test('the border is solid orange while it is in the clipboard, zoomed in the frame round the view too', async () => {
   const ORANGE = 'rgb(255, 138, 31)';
   const borders = () => cdp.eval(`const e = activeEditor();
     return [getComputedStyle(e.cropOverlay).borderTopColor, getComputedStyle(e.pane, '::after').borderTopColor];`);
@@ -179,6 +179,9 @@ test('the border is orange while it is in the clipboard, zoomed in the frame rou
   assert.notEqual(green, ORANGE);
   await copy();
   assert.deepEqual(await borders(), [ORANGE, ORANGE]);
+  // Dashed is how both look when not copied; the orange never is.
+  assert.deepEqual(await cdp.eval(`const e = activeEditor();
+    return [getComputedStyle(e.cropOverlay).borderStyle, getComputedStyle(e.pane, '::after').borderStyle];`), ['solid', 'solid']);
   await cdp.eval('activeEditor().panX = -1500; applyTransform(activeEditor());');
   assert.deepEqual(await borders(), [plain, green]);
 });
