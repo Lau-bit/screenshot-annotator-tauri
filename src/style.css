@@ -752,8 +752,18 @@ kbd {
 }
 
 /* ── Already copied ───────────────────────────────────────────────────── */
-/* data-copied is set by showCopied (app.js): now, before or empty. Which of the looks
-   are on is the ABC test's (copied-abc.js). */
+/* data-copied is set by showCopied (app.js): now, before or empty. The border round the
+   picture is orange in every look; which of the others are on is the ABC test's
+   (copied-abc.js). */
+
+/* The crop frame, and zoomed in also the frame round the view. Always the orange of the Work
+   category (clear-orange in themes.js), whatever highlight is picked. The dark lines on both
+   sides keep it visible on an orange or a light picture. */
+.editor-pane[data-copied="now"] .crop-overlay,
+.editor-pane.autocrop-live[data-copied="now"]::after {
+  border: 4px solid #ff8a1f;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75), inset 0 0 0 1px rgba(0, 0, 0, 0.75);
+}
 
 .tab-copied, .copied-mark, .copied-label, .copied-now, .copied-before { display: none; }
 

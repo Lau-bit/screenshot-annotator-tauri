@@ -158,6 +158,31 @@ test('the mark lies round what was copied', async () => {
   for (const o of off) assert.ok(Math.abs(o) < 1, String(off));
 });
 
+test('the border is orange while it is in the clipboard, zoomed in the frame round the view too', async () => {
+  const ORANGE = 'rgb(255, 138, 31)';
+  const borders = () => cdp.eval(`const e = activeEditor();
+    return [getComputedStyle(e.cropOverlay).borderTopColor, getComputedStyle(e.pane, '::after').borderTopColor];`);
+  await reset();
+  const [plain] = await borders();
+  assert.notEqual(plain, ORANGE);
+  await copy();
+  assert.equal((await borders())[0], ORANGE);
+  await drag();
+  assert.equal((await borders())[0], plain);
+  await cdp.eval('undo();');
+  assert.equal((await borders())[0], ORANGE);
+  await elsewhere();
+  assert.equal((await borders())[0], plain);
+
+  await cdp.eval("const e = activeEditor(); e.zoom = 3; e.panX = -300; e.panY = -200; e.viewAdjusted = true; applyTransform(e);");
+  const [, green] = await borders();
+  assert.notEqual(green, ORANGE);
+  await copy();
+  assert.deepEqual(await borders(), [ORANGE, ORANGE]);
+  await cdp.eval('activeEditor().panX = -1500; applyTransform(activeEditor());');
+  assert.deepEqual(await borders(), [plain, green]);
+});
+
 test('another crop frame is not copied yet', async () => {
   await reset();
   await copy();
@@ -215,6 +240,8 @@ test('looks', { skip: !process.env.COPIED_SHOTS }, async () => {
     await cdp.eval(`document.documentElement.dataset.copiedLook = '${look}'; await new Promise((r) => setTimeout(r, 200));`);
     await shot(`look-${look.replace(' ', '-') || 'before'}`);
   }
+  await cdp.eval("const e = activeEditor(); e.zoom = 2.2; e.panX = -300; e.panY = -200; e.viewAdjusted = true; applyTransform(e); await copyImage(); await new Promise((r) => setTimeout(r, 1200)); toast.classList.remove('show');");
+  await shot('look-zoomed');
   await elsewhere();
   await cdp.eval("document.documentElement.dataset.copiedLook = 'button tab'; await new Promise((r) => setTimeout(r, 200));");
   await shot('look-elsewhere');

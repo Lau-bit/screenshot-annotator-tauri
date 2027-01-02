@@ -18,7 +18,7 @@ if (window.__TAURI__?.event) {
       { id: 'label', name: 'Label', show: 'label', what: 'A small dark plate in the corner of the picture area says "✓ In clipboard".' },
       { id: 'button-corners', name: 'Button + corners', show: 'button corners', what: 'A and C together.' },
       { id: 'button-tab', name: 'Button + tab sign', show: 'button tab', what: 'A and B together.' },
-      { id: 'before', name: 'As it was', show: '', what: 'Only the shutter at the moment of copying; nothing stays.', now: true },
+      { id: 'before', name: 'Only the border', show: '', what: 'The orange border round the picture and nothing else. The border is there with every letter.', now: true },
     ],
     use(option) { document.documentElement.dataset.copiedLook = option.show; },
     // Pointing at a letter shows it at once, also when nothing has been copied yet.
